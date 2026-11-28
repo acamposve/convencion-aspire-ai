@@ -10,6 +10,8 @@ export interface RenderAppOptions {
   api?: FakeApi;
   publicApi?: FakePublicApi;
   route?: string;
+  /** A history entry with router state, for the screens that read it (e.g. the password confirmation). */
+  entry?: { pathname: string; state?: unknown };
 }
 
 /**
@@ -24,11 +26,12 @@ export function renderApp(options: RenderAppOptions = {}) {
   const api = options.api ?? new FakeApi();
   const publicApi = options.publicApi ?? new FakePublicApi();
   const route = options.route ?? '/documents';
+  const entries = options.entry ? [options.entry] : [route];
   const services: AppServices = { auth, api, publicApi };
   const user = userEvent.setup({ applyAccept: false });
 
   const view = render(
-    <MemoryRouter initialEntries={[route]}>
+    <MemoryRouter initialEntries={entries}>
       <App services={services} />
     </MemoryRouter>,
   );

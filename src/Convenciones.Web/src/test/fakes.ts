@@ -10,7 +10,10 @@ import type {
   ClausePageResponse,
   ClauseReviewStatus,
   ClauseView,
+  Company,
   CompanyCatalogs,
+  CompanyListResponse,
+  InvitationResponse,
   ComparisonCandidate,
   ComparisonView,
   DocumentListResponse,
@@ -40,7 +43,6 @@ import type {
   UserDetail,
   UserSummary,
   UploadedDocument,
-  Company,
 } from '../lib/api';
 
 let documentSequence = 0;
@@ -321,6 +323,15 @@ export class FakeAuth implements AuthClient {
   signInError: AuthError | null;
   signedInWith: { email: string; password: string } | null = null;
 
+  /** Invitation and recovery flow (#146b). Recorded so a test can assert what the screen asked for. */
+  redirectCalls: string[] = [];
+  setPasswordCalls: string[] = [];
+  resetCalls: Array<{ email: string; redirectTo: string }> = [];
+  redirectError: AuthError | null = null;
+  setPasswordError: AuthError | null = null;
+  resetError: AuthError | null = null;
+  signOutCalls = 0;
+
   constructor(
     options: {
       configured?: boolean;
@@ -351,11 +362,37 @@ export class FakeAuth implements AuthClient {
   }
 
   async signOut(): Promise<void> {
+    this.signOutCalls += 1;
     this.token = null;
   }
 
   async getAccessToken(): Promise<string | null> {
     return this.token;
+  }
+
+  async completeAuthRedirect(url: string): Promise<void> {
+    if (this.redirectError) {
+      throw this.redirectError;
+    }
+
+    this.redirectCalls.push(url);
+    this.token = 'fake-token';
+  }
+
+  async setPassword(password: string): Promise<void> {
+    if (this.setPasswordError) {
+      throw this.setPasswordError;
+    }
+
+    this.setPasswordCalls.push(password);
+  }
+
+  async requestPasswordReset(email: string, redirectTo: string): Promise<void> {
+    if (this.resetError) {
+      throw this.resetError;
+    }
+
+    this.resetCalls.push({ email, redirectTo });
   }
 }
 
@@ -405,6 +442,11 @@ export class FakeApi implements ApiClient {
   comparison: ComparisonView | null = null;
   candidates: ComparisonCandidate[] = [];
   catalogs: CompanyCatalogs = { sectors: [], types: [], states: [] };
+  /** Companies available to the invitation dialog when the caller may choose (#146b). */
+  companies: Company[] = [];
+  /** Recorded invitation attempts, so a test can assert what the dialog sent. */
+  inviteCalls: Array<{ email: string; displayName: string; companyId: string; roleKeys: string[] }> = [];
+  inviteError: ApiError | null = null;
   candidateQueries: Array<{ headingId?: string | null; sectorId?: string | null; typeId?: string | null; stateId?: string | null; page: number; pageSize: number }> = [];
   statutes: StatuteDetail[] = [];
   cases: NegotiationCaseDetail[] = [];
@@ -1065,6 +1107,36 @@ export class FakeApi implements ApiClient {
     const user = makeUser({ ...input, id: input.subject, roles: input.roleKeys });
     this.users = [...this.users, user];
     return user;
+  }
+
+  async inviteUser(input: {
+    email: string;
+    displayName: string;
+    companyId: string;
+    roleKeys: string[];
+  }): Promise<InvitationResponse> {
+    this.guard('inviteUser');
+    this.inviteCalls.push(input);
+
+    if (this.inviteError) {
+      throw this.inviteError;
+    }
+
+    const user = makeUser({
+      id: `invited-${this.inviteCalls.length}`,
+      email: input.email,
+      displayName: input.displayName,
+      companyId: input.companyId,
+      roles: input.roleKeys,
+    });
+
+    this.users = [...this.users, user];
+    return { user, invitation: 'sent' };
+  }
+
+  async listCompanies(page: number, pageSize: number): Promise<CompanyListResponse> {
+    this.guard('listCompanies');
+    return { items: this.companies, page, pageSize, total: this.companies.length };
   }
 
   async updateUser(

@@ -23,6 +23,20 @@ export interface Company {
   name: string;
 }
 
+/** `GET /companies`, used by the invitation dialog when the caller may pick any company (#146b). */
+export interface CompanyListResponse {
+  items: Company[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+/** The response of `POST /users/invitations`: the account plus the invitation outcome, not a credential. */
+export interface InvitationResponse {
+  user: UserDetail;
+  invitation: string;
+}
+
 // ---- Documents (T4–T7) ---------------------------------------------------------------------------
 
 export type ExtractionStatus =
@@ -733,6 +747,17 @@ export interface ApiClient {
     companyId?: string | null;
     roleKeys: string[];
   }): Promise<UserDetail>;
+
+  /** Invites a user: the API creates the identity and provisions the account (#146b). */
+  inviteUser(input: {
+    email: string;
+    displayName: string;
+    phone?: string | null;
+    companyId: string;
+    roleKeys: string[];
+  }): Promise<InvitationResponse>;
+
+  listCompanies(page: number, pageSize: number): Promise<CompanyListResponse>;
   updateUser(
     id: string,
     input: {
@@ -1262,6 +1287,23 @@ export class HttpApiClient implements ApiClient {
     roleKeys: string[];
   }): Promise<UserDetail> {
     return this.request<UserDetail>('/users', { method: 'POST', body: JSON.stringify(input) });
+  }
+
+  async inviteUser(input: {
+    email: string;
+    displayName: string;
+    phone?: string | null;
+    companyId: string;
+    roleKeys: string[];
+  }): Promise<InvitationResponse> {
+    return this.request<InvitationResponse>('/users/invitations', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  async listCompanies(page: number, pageSize: number): Promise<CompanyListResponse> {
+    return this.request<CompanyListResponse>(`/companies${queryString({ page, pageSize })}`);
   }
 
   async updateUser(
