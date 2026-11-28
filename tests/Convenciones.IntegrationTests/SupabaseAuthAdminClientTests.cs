@@ -37,7 +37,8 @@ public sealed class SupabaseAuthAdminClientTests
 
         var request = handler.Requests[0];
         request.Method.ShouldBe(HttpMethod.Post);
-        request.PathAndQuery.ShouldContain("/invite?redirect_to=");
+        // The full path, not just the suffix: /auth/v1/admin/invite answers 404 (staging proved it).
+        request.PathAndQuery.ShouldStartWith("/auth/v1/invite?redirect_to=");
         request.PathAndQuery.ShouldContain(Uri.EscapeDataString("https://app.test/auth/set-password"));
         request.Body.ShouldContain("a@b.test");
         request.Body.ShouldContain("display_name");
@@ -74,6 +75,22 @@ public sealed class SupabaseAuthAdminClientTests
     }
 
     [Fact]
+    public async Task A_404_from_the_provider_is_a_failure_not_a_silent_success()
+    {
+        // This is what staging did when the client called /auth/v1/admin/invite: the route does not
+        // exist, so the provider answers 404. It must surface, and it must not look like an invitation.
+        var handler = new StubHandler(_ => Empty(HttpStatusCode.NotFound));
+        using var client = Client(handler);
+
+        var failure = await Should.ThrowAsync<AuthAdminException>(
+            () => new SupabaseAuthAdminClient(client)
+                .InviteAsync("x@b.test", null, "https://app.test/auth/set-password", CancellationToken.None));
+
+        failure.Code.ShouldBe(AuthAdminException.ProviderUnavailable);
+        failure.Message.ShouldContain("404");
+    }
+
+    [Fact]
     public async Task The_subject_lookup_requires_an_exact_email_match()
     {
         var wanted = Guid.NewGuid();
@@ -94,7 +111,7 @@ public sealed class SupabaseAuthAdminClientTests
             .FindSubjectByEmailAsync("ana.maria@b.test", CancellationToken.None);
 
         found.ShouldBe(wanted);
-        handler.Requests[0].PathAndQuery.ShouldContain("/users?");
+        handler.Requests[0].PathAndQuery.ShouldStartWith("/auth/v1/admin/users?");
     }
 
     [Fact]
@@ -118,6 +135,7 @@ public sealed class SupabaseAuthAdminClientTests
         await new SupabaseAuthAdminClient(client).DeleteAsync(Guid.NewGuid(), CancellationToken.None);
 
         handler.Requests[0].Method.ShouldBe(HttpMethod.Delete);
+        handler.Requests[0].PathAndQuery.ShouldStartWith("/auth/v1/admin/users/");
     }
 
     [Fact]
@@ -133,7 +151,7 @@ public sealed class SupabaseAuthAdminClientTests
     }
 
     private static HttpClient Client(StubHandler handler) =>
-        new(handler) { BaseAddress = new Uri("https://project.test/auth/v1/admin/") };
+        new(handler) { BaseAddress = new Uri("https://project.test/auth/v1/") };
 
     private static HttpResponseMessage Json(HttpStatusCode status, string body) =>
         new(status) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
