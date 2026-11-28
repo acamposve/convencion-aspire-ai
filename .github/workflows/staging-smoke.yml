@@ -139,7 +139,8 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event.inputs.mode == 'flows' && github.event.inputs.confirm == 'flows'
     runs-on: ubuntu-latest
     environment: staging
-    timeout-minutes: 20
+    # Only has to outlive the step budget below, so the `if: always()` cleanup step still gets to run.
+    timeout-minutes: 30
     env:
       SUPABASE_URL: ${{ vars.SUPABASE_URL }}
       SUPABASE_ANON_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
@@ -180,6 +181,9 @@ jobs:
         run: bash scripts/staging/smoke.sh provision
 
       - name: Exercise the MVP flows
+        # The real budget lives here. When it expires the step fails and the `if: always()` teardown
+        # still runs; a job-level timeout would kill the job and skip it.
+        timeout-minutes: 15
         run: bash scripts/staging/smoke.sh run
 
       - name: Remove the tenant content (always)
@@ -191,3 +195,47 @@ jobs:
         run: |
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$SSH_TARGET" \
             "cd /opt/convenciones && grep -qx 'Worker__Enabled=false' .env && echo 'Worker__Enabled=false'"
+
+  # Defence in depth. The step above is `if: always()`, but a cancelled job skips it, and a job that
+  # dies leaves a published synthetic agreement visible in the public portal. This job runs whatever
+  # happened to `flows`, and the teardown it calls is idempotent: with no state it does nothing.
+  cleanup:
+    name: Clean up after the gate
+    needs: flows
+    if: always() && github.ref == 'refs/heads/main' && github.event.inputs.mode == 'flows' && github.event.inputs.confirm == 'flows'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 10
+    env:
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      SUPABASE_DB_HOST: ${{ vars.SUPABASE_DB_HOST }}
+      SUPABASE_DB_PORT: ${{ vars.SUPABASE_DB_PORT }}
+      SUPABASE_DB_NAME: ${{ vars.SUPABASE_DB_NAME }}
+      SUPABASE_DB_USER: ${{ vars.SUPABASE_DB_USER }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SSH_TARGET: ${{ vars.SSH_USER }}@${{ vars.SSH_HOST }}
+      STAGING_API_URL: https://138-197-15-40.sslip.io/api
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure SSH (the key is never printed)
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Install the tools the gate uses
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq jq postgresql-client python3 openssl
+
+      - name: Remove the tenant content (safe to repeat)
+        run: bash scripts/staging/smoke.sh teardown
