@@ -28,4 +28,22 @@ public static class ErrorCodes
     public const string InvalidState = "invalid_state";
     public const string ConcurrentModification = "concurrent_modification";
     public const string InternalError = "internal_error";
+
+    /// <summary>
+    /// The identity provider could not be reached or answered with a server error (#146a). The caller
+    /// may retry; nothing was created on this side.
+    /// </summary>
+    public const string IdentityProviderUnavailable = "identity_provider_unavailable";
+
+    /// <summary>
+    /// The identity was created but the platform rows were not, and the compensating delete failed too.
+    /// The subject is logged; the operator reconciles it. Never reported as success.
+    /// </summary>
+    public const string ProvisioningFailed = "provisioning_failed";
+
+    /// <summary>
+    /// Invitations are not configured in this deployment (no Supabase Admin API credentials). Distinct
+    /// from <see cref="IdentityProviderUnavailable"/>: retrying will not help.
+    /// </summary>
+    public const string IdentityNotConfigured = "identity_not_configured";
 }

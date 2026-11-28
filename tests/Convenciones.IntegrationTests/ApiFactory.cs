@@ -24,7 +24,8 @@ public sealed class ApiFactory(
     string? storageRoot = null,
     ILoggerProvider? loggerProvider = null,
     IDocumentStorage? storage = null,
-    IReadOnlyDictionary<string, string>? settings = null)
+    IReadOnlyDictionary<string, string>? settings = null,
+    Convenciones.Administration.IAuthAdminClient? auth = null)
     : WebApplicationFactory<Program>
 {
     /// <summary>
@@ -62,6 +63,14 @@ public sealed class ApiFactory(
         if (storage is not null)
         {
             builder.ConfigureServices(services => services.AddSingleton<IDocumentStorage>(storage));
+        }
+
+        // The identity provider is stubbed the same way storage is: the orchestration is what these
+        // tests prove, and no test may reach a real Supabase project (#146a).
+        if (auth is not null)
+        {
+            builder.ConfigureServices(services =>
+                services.AddSingleton<Convenciones.Administration.IAuthAdminClient>(auth));
         }
 
         if (loggerProvider is not null)

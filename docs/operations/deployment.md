@@ -59,7 +59,7 @@ Everything is injected at deploy time; nothing is baked into an image and nothin
 | Name | Purpose | Where it comes from | Consumer |
 |---|---|---|---|
 | `SUPABASE_DB_PASSWORD` | Database authentication | The password saved when the Supabase project was created | API and migrator (`Database__Password`) |
-| `SUPABASE_SECRET_KEY` | Server-side Storage access (bypasses storage RLS) | Supabase → Settings → API Keys → Secret keys | API (`Documents__SupabaseSecretKey`) |
+| `SUPABASE_SECRET_KEY` | Server-side project key: Storage (bypasses storage RLS) **and** the Auth Admin API used for invitations | Supabase → Settings → API Keys → Secret keys | API (`Supabase__Key`; `Documents__SupabaseSecretKey` is still read as a fallback) |
 | `SSH_PRIVATE_KEY` | Deploy key | Generated for this deployment, stored outside the repository | Deploy workflow |
 | `SSH_KNOWN_HOSTS` | Host-key pinning for SSH | `ssh-keyscan -H <ip>` after the droplet exists | Deploy workflow |
 
@@ -68,6 +68,7 @@ Everything is injected at deploy time; nothing is baked into an image and nothin
 | Name | Value |
 |---|---|
 | `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+| `PUBLIC_BASE_URL` (fija en el workflow) | `https://138-197-15-40.sslip.io`; el deploy la escribe además como `Supabase__SiteUrl`, el origen al que vuelve el enlace de invitación (`{SiteUrl}/auth/set-password`) |
 | `SUPABASE_PUBLISHABLE_KEY` | Publishable (browser) key |
 | `SUPABASE_DB_HOST` | `aws-0-us-east-1.pooler.supabase.com` |
 | `SUPABASE_DB_PORT` | `5432` |

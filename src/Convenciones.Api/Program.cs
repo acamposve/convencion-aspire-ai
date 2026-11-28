@@ -134,9 +134,15 @@ builder.Services.Configure<FormOptions>(options =>
 // approved project. Failing fast on a missing root keeps a misconfigured deployment from writing
 // documents somewhere unintended.
 var storageRoot = builder.Configuration["Documents:StorageRoot"];
-var supabaseUrl = builder.Configuration["Documents:SupabaseUrl"];
-var supabaseSecretKey = builder.Configuration["Documents:SupabaseSecretKey"];
-var supabaseBucket = builder.Configuration["Documents:Bucket"];
+
+// One project, one key: the readable names are Supabase:*, and the Documents:* names keep working so an
+// existing deployment does not break on upgrade (#146a). Storage and the Auth Admin API share them.
+var supabaseUrl = builder.Configuration["Supabase:Url"]
+    ?? builder.Configuration["Documents:SupabaseUrl"];
+var supabaseSecretKey = builder.Configuration["Supabase:Key"]
+    ?? builder.Configuration["Documents:SupabaseSecretKey"];
+var supabaseBucket = builder.Configuration["Supabase:Bucket"]
+    ?? builder.Configuration["Documents:Bucket"];
 
 if (!string.IsNullOrWhiteSpace(supabaseUrl)
     && !string.IsNullOrWhiteSpace(supabaseSecretKey)
@@ -159,8 +165,29 @@ else if (!string.IsNullOrWhiteSpace(storageRoot))
 else
 {
     throw new InvalidOperationException(
-        "Configure either Documents:SupabaseUrl + Documents:SupabaseSecretKey + Documents:Bucket " +
-        "(Supabase Storage) or Documents:StorageRoot (local development).");
+        "Configure either Supabase:Url + Supabase:Key + Supabase:Bucket (the Documents:* names are still "
+        + "read as a fallback) for Supabase Storage, or Documents:StorageRoot for local development.");
+}
+
+// ---- Identity provider: invitations (ADR-030, #146a) ---------------------------------------------
+// The API creates the identity and the user sets the password in the application. It reuses the project
+// key resolved above: Storage and the Admin API are the same deployment, and adding a second copy of the
+// secret would only create a second thing to rotate.
+if (!string.IsNullOrWhiteSpace(supabaseUrl) && !string.IsNullOrWhiteSpace(supabaseSecretKey))
+{
+    builder.Services.AddHttpClient<IAuthAdminClient, SupabaseAuthAdminClient>(client =>
+    {
+        client.BaseAddress = new Uri($"{supabaseUrl.TrimEnd('/')}/auth/v1/admin/");
+        client.DefaultRequestHeaders.Add("apikey", supabaseSecretKey);
+        client.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", supabaseSecretKey);
+    });
+}
+else
+{
+    // Fail closed and legibly: invitations answer 503 with a code, instead of the process refusing to
+    // start because one optional feature is not configured.
+    builder.Services.AddSingleton<IAuthAdminClient, NullAuthAdminClient>();
 }
 
 // ---- Legal library ------------------------------------------------------------------------------
@@ -225,6 +252,7 @@ builder.Services.AddScoped<IAuditTrail, AuditTrail>();
 builder.Services.AddScoped<BootstrapHandler>();
 builder.Services.AddScoped<BootstrapStatusHandler>();
 builder.Services.AddScoped<CreateUserHandler>();
+builder.Services.AddScoped<InviteUserHandler>();
 builder.Services.AddScoped<UpdateUserHandler>();
 builder.Services.AddScoped<ReplaceUserRolesHandler>();
 builder.Services.AddScoped<DeleteUserHandler>();
