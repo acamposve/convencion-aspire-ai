@@ -177,7 +177,7 @@ if (!string.IsNullOrWhiteSpace(supabaseUrl) && !string.IsNullOrWhiteSpace(supaba
 {
     builder.Services.AddHttpClient<IAuthAdminClient, SupabaseAuthAdminClient>(client =>
     {
-        client.BaseAddress = new Uri($"{supabaseUrl.TrimEnd('/')}/auth/v1/admin/");
+        client.BaseAddress = new Uri($"{supabaseUrl.TrimEnd('/')}/auth/v1/");
         client.DefaultRequestHeaders.Add("apikey", supabaseSecretKey);
         client.DefaultRequestHeaders.Authorization =
             new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", supabaseSecretKey);

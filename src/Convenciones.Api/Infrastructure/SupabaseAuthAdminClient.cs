@@ -17,6 +17,12 @@ namespace Convenciones.Api.Infrastructure;
 /// Only three operations exist because only three are needed: invite, look up a subject by email (to
 /// reuse an identity a previous attempt created), and delete (to compensate a failed provisioning).
 /// </para>
+/// <para>
+/// The routes are not uniform and that is not a mistake: the server's base path is
+/// <c>{url}/auth/v1/</c>, the invitation is <c>POST /invite</c>, and only the user endpoints carry the
+/// <c>admin</c> prefix (<c>/admin/users</c>). Pointing the invite at <c>/admin/invite</c> answers 404,
+/// which is exactly what staging did before this was fixed.
+/// </para>
 /// </remarks>
 public sealed class SupabaseAuthAdminClient(HttpClient client) : IAuthAdminClient
 {
@@ -50,7 +56,7 @@ public sealed class SupabaseAuthAdminClient(HttpClient client) : IAuthAdminClien
                 ? new AuthInvitation(subject)
                 : throw new AuthAdminException(
                     AuthAdminException.ProviderUnavailable,
-                    "The identity provider answered without a subject.");
+                    "El proveedor de identidad respondió sin un subject.");
         }
 
         var code = (int)response.StatusCode;
@@ -59,25 +65,25 @@ public sealed class SupabaseAuthAdminClient(HttpClient client) : IAuthAdminClien
         {
             throw new AuthAdminException(
                 AuthAdminException.EmailExists,
-                "The email is already registered in the identity provider.");
+                "El correo ya está registrado en el proveedor de identidad.");
         }
 
         throw new AuthAdminException(
             AuthAdminException.ProviderUnavailable,
-            $"The identity provider answered {code}.");
+            $"El proveedor de identidad respondió {code}.");
     }
 
     public async Task<Guid?> FindSubjectByEmailAsync(string email, CancellationToken cancellationToken)
     {
         using var response = await client
-            .GetAsync($"users?filter={Uri.EscapeDataString(email)}&per_page=50", cancellationToken)
+            .GetAsync($"admin/users?filter={Uri.EscapeDataString(email)}&per_page=50", cancellationToken)
             .ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
         {
             throw new AuthAdminException(
                 AuthAdminException.ProviderUnavailable,
-                $"The identity provider answered {(int)response.StatusCode}.");
+                $"El proveedor de identidad respondió {(int)response.StatusCode}.");
         }
 
         var page = await response
@@ -95,7 +101,7 @@ public sealed class SupabaseAuthAdminClient(HttpClient client) : IAuthAdminClien
     public async Task DeleteAsync(Guid subject, CancellationToken cancellationToken)
     {
         using var response = await client
-            .DeleteAsync($"users/{subject}", cancellationToken)
+            .DeleteAsync($"admin/users/{subject}", cancellationToken)
             .ConfigureAwait(false);
 
         if (response.StatusCode is HttpStatusCode.NotFound)
@@ -107,7 +113,7 @@ public sealed class SupabaseAuthAdminClient(HttpClient client) : IAuthAdminClien
         {
             throw new AuthAdminException(
                 AuthAdminException.ProviderUnavailable,
-                $"The identity provider answered {(int)response.StatusCode} when deleting.");
+                $"El proveedor de identidad respondió {(int)response.StatusCode} al eliminar.");
         }
     }
 
