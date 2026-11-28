@@ -38,9 +38,16 @@ backup set/
   table and missed in another.
 - **Schema is not dumped.** It is applied from the repository's migrations during restore, then the target
   schema fingerprint must equal the backup's; a mismatch aborts **before** any data is loaded.
-- **Reference data is merged, not duplicated.** Migrations seed roles, capabilities and taxonomy; those
-  tables are merged with `ON CONFLICT DO NOTHING` when the target already contains them. Tenant data is
-  copied verbatim, and its row counts must match the manifest exactly.
+- **Reference data is merged, not duplicated.** The seed writes roles, capabilities and the taxonomy;
+  those tables are merged with `ON CONFLICT DO NOTHING` when the target already contains them. Tenant
+  data is copied verbatim, and its row counts must match the manifest exactly.
+- **That merge is keyed on the primary key, and a migrated target has no seed.** `restore` runs
+  `SqlMigrationRunner.ApplyAsync` and never `ApplySeedAsync`, so the target's reference tables are empty
+  and a row arriving from the backup is inserted rather than matched by name. This stays safe only while
+  reference rows live in the seed: a row written by a **migration** would carry a `gen_random_uuid()` id,
+  fail to conflict with the backup's id and land as a duplicate (`app.comparison_heading: 31/16`,
+  observed on 2026-11-22). **Rule: reference data goes in `supabase/seed.sql`, never in a migration.**
+  Tenant data is unaffected — it is copied verbatim and verified by row count.
 - **Restore is atomic.** The whole data load runs in one transaction with `SET LOCAL
   session_replication_role = replica`; a failure rolls back to the migrated, empty schema, the tool removes
   the migration history and schemas it created, and writes `restore-failed.json`. A retry with a good set
