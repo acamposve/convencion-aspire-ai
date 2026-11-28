@@ -94,6 +94,44 @@ public sealed record CreateUserRequest(
     bool? IsBlocked,
     DateOnly? ExpiresOn);
 
+/// <summary>
+/// The in-app invitation (#146a): no subject, because the API creates the identity.
+/// </summary>
+/// <remarks>
+/// There is deliberately no password field, here or anywhere else in this file: the user sets it in
+/// the application after opening the invitation (ADR-030).
+/// </remarks>
+public sealed record InviteUserRequest(
+    string? Email,
+    string? DisplayName,
+    string? Phone,
+    Guid? CompanyId,
+    IReadOnlyList<string>? RoleKeys,
+    bool? IsBlocked,
+    DateOnly? ExpiresOn);
+
+/// <summary>The provisioned account plus the invitation outcome, which is not a credential.</summary>
+public sealed record InvitationResponse(UserDetail User, string Invitation);
+
+/// <summary>What happened when provisioning a user through an invitation.</summary>
+public enum InvitationOutcome
+{
+    Invited,
+    AlreadyProvisioned,
+    Validation,
+    CompanyRequired,
+    CompanyNotAllowed,
+    IdentityNotConfigured,
+    ProviderUnavailable,
+    ProvisioningFailed,
+}
+
+public sealed record InvitationResult(
+    InvitationOutcome Outcome,
+    UserDetail? User = null,
+    string? Detail = null,
+    Guid? OrphanSubject = null);
+
 /// <summary>Partial update: an absent field keeps its value, an explicit null clears a nullable one.</summary>
 public sealed record UpdateUserRequest(
     PatchField<string?> DisplayName,

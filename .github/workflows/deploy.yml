@@ -121,6 +121,8 @@ jobs:
             printf 'Documents__SupabaseUrl=%s\n' "$SUPABASE_URL"
             printf 'Documents__SupabaseSecretKey=%s\n' "$SECRET_KEY"
             printf 'Documents__Bucket=documents\n'
+            # Where the invitation link returns to (ADR-030); the route is {SiteUrl}/auth/set-password.
+            printf 'Supabase__SiteUrl=%s\n' "$PUBLIC_BASE_URL"
             printf 'AzureAi__Endpoint=%s\n' "$AZURE_AI_ENDPOINT"
             printf 'AzureAi__Deployment=%s\n' "$AZURE_AI_DEPLOYMENT"
             printf 'AzureAi__ApiKey=%s\n' "$AZURE_AI_API_KEY"

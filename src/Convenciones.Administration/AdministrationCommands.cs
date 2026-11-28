@@ -79,6 +79,14 @@ public sealed class CreateUserHandler(IAdministrationStore store, IAuditTrail au
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        // An account without a company is not a valid state: it sees an empty product, and the caller
+        // has no way to tell that from "there is nothing to see" (#146). Required, not defaulted.
+        if (request.CompanyId is null)
+        {
+            return AdministrationCommandResult.Validation(
+                "A company is required: an account without one sees an empty product.");
+        }
+
         var roles = await store.RolesAsync(cancellationToken).ConfigureAwait(false);
 
         if (!TryResolveRoles(roles, request.RoleKeys, out var roleIds, out var unknown))

@@ -267,6 +267,7 @@ public sealed class AdministrationTests(AdministrationFixture fixture) : IDispos
                 subject,
                 email = "no-password@example.test",
                 displayName = "No Password",
+                companyId = AdministrationFixture.CompanyA,
                 roleKeys = new[] { "editor" },
                 password = ignoredFieldValue,
             });
@@ -322,7 +323,7 @@ public sealed class AdministrationTests(AdministrationFixture fixture) : IDispos
 
         var unknownRole = await admin.PostAsJsonAsync(
             new Uri("/users", UriKind.Relative),
-            new CreateUserRequest(Guid.NewGuid(), "unknown-role@example.test", "Unknown", null, null, ["ghost"], null, null));
+            new CreateUserRequest(Guid.NewGuid(), "unknown-role@example.test", "Unknown", null, AdministrationFixture.CompanyA, ["ghost"], null, null));
 
         unknownRole.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         (await ReadProblemAsync(unknownRole)).Code.ShouldBe("validation_failed");
@@ -330,7 +331,7 @@ public sealed class AdministrationTests(AdministrationFixture fixture) : IDispos
         var duplicate = await admin.PostAsJsonAsync(
             new Uri("/users", UriKind.Relative),
             new CreateUserRequest(
-                AdministrationFixture.SuperAdmin, "duplicate@example.test", "Duplicate", null, null, ["editor"], null, null));
+                AdministrationFixture.SuperAdmin, "duplicate@example.test", "Duplicate", null, AdministrationFixture.CompanyA, ["editor"], null, null));
 
         duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await ReadProblemAsync(duplicate)).Code.ShouldBe("conflict");
@@ -380,7 +381,7 @@ public sealed class AdministrationTests(AdministrationFixture fixture) : IDispos
     {
         var response = await client.PostAsJsonAsync(
             new Uri("/users", UriKind.Relative),
-            new CreateUserRequest(subject, email, displayName, null, null, roles, null, null));
+            new CreateUserRequest(subject, email, displayName, null, AdministrationFixture.CompanyA, roles, null, null));
 
         response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
 

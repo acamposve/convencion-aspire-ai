@@ -53,6 +53,12 @@ public static class AdministrationEndpoints
             .RequiresCapability("user.manage")
             .WithName("CreateUser");
 
+        // Inviting creates the identity and provisions the account in one call (#146a, ADR-030). The
+        // by-id routes below carry a `:guid` constraint, so "invitations" can never be read as an id.
+        users.MapPost("/invitations", InviteUserAsync)
+            .RequiresCapability("user.manage")
+            .WithName("InviteUser");
+
         users.MapPatch("/{id:guid}", UpdateUserAsync)
             .RequiresCapability("user.manage")
             .WithName("UpdateUser");
@@ -150,6 +156,56 @@ public static class AdministrationEndpoints
             session => ExecuteAsync(
                 () => handler.HandleAsync(request, session.UserId, cancellationToken),
                 "/users"));
+
+    /// <summary>
+    /// Provisions a user through a Supabase Auth invitation (#146a, ADR-030).
+    /// </summary>
+    /// <remarks>
+    /// No password is accepted, generated or returned: the user sets it in the application after opening
+    /// the invitation. The identity is created first because the account needs its subject; a failure
+    /// after that point compensates with a delete, and if the delete also fails the subject is logged as
+    /// an orphan instead of being hidden behind a generic error.
+    /// </remarks>
+    private static Task<IResult> InviteUserAsync(
+        InviteUserRequest request,
+        InviteUserHandler handler,
+        ISessionAccessor accessor,
+        IConfiguration configuration,
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken) =>
+        WithSession(
+            accessor,
+            async session =>
+            {
+                var siteUrl = configuration["Supabase:SiteUrl"]?.TrimEnd('/');
+
+                if (string.IsNullOrWhiteSpace(siteUrl))
+                {
+                    return NotConfigured(
+                        "Set Supabase:SiteUrl so the invitation can return to the application.");
+                }
+
+                var result = await handler
+                    .HandleAsync(
+                        request,
+                        session.UserId,
+                        session.CompanyId,
+                        $"{siteUrl}/auth/set-password",
+                        cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (result.OrphanSubject is { } orphan)
+                {
+                    loggerFactory
+                        .CreateLogger("Administration.Invitations")
+                        .LogError(
+                            "identity_orphan {Subject}: the identity was created, the account was not, "
+                            + "and the compensating delete failed.",
+                            orphan);
+                }
+
+                return MapInvitation(result);
+            });
 
     private static Task<IResult> UpdateUserAsync(
         Guid id,
@@ -308,6 +364,54 @@ public static class AdministrationEndpoints
             title: "Conflict",
             detail: detail,
             extensions: new Dictionary<string, object?> { ["code"] = ErrorCodes.Conflict });
+
+    private static IResult MapInvitation(InvitationResult result) =>
+        result.Outcome switch
+        {
+            InvitationOutcome.Invited when result.User is not null =>
+                Results.Created(
+                    $"/users/{result.User.Id}",
+                    new InvitationResponse(result.User, "sent")),
+            InvitationOutcome.AlreadyProvisioned =>
+                Conflict(result.Detail ?? "That subject is already provisioned."),
+            InvitationOutcome.Validation =>
+                Validation(result.Detail ?? "The invitation is not valid."),
+            InvitationOutcome.CompanyRequired =>
+                Validation(result.Detail ?? "companyId is required."),
+            InvitationOutcome.CompanyNotAllowed => Forbidden(result.Detail),
+            InvitationOutcome.IdentityNotConfigured => NotConfigured(result.Detail),
+            InvitationOutcome.ProviderUnavailable => ProviderUnavailable(result.Detail),
+            InvitationOutcome.ProvisioningFailed => ProvisioningFailed(result.Detail),
+            _ => Results.Problem(
+                statusCode: StatusCodes.Status500InternalServerError,
+                title: "Internal error",
+                detail: "The invitation could not be completed.",
+                extensions: new Dictionary<string, object?> { ["code"] = ErrorCodes.InternalError }),
+        };
+
+    private static IResult NotConfigured(string? detail) =>
+        Results.Problem(
+            statusCode: StatusCodes.Status503ServiceUnavailable,
+            title: "Identity provider not configured",
+            detail: detail ?? "Invitations are not configured in this deployment.",
+            extensions: new Dictionary<string, object?> { ["code"] = ErrorCodes.IdentityNotConfigured });
+
+    private static IResult ProviderUnavailable(string? detail) =>
+        Results.Problem(
+            statusCode: StatusCodes.Status502BadGateway,
+            title: "Identity provider unavailable",
+            detail: detail ?? "The identity provider did not accept the invitation. Try again later.",
+            extensions: new Dictionary<string, object?>
+            {
+                ["code"] = ErrorCodes.IdentityProviderUnavailable,
+            });
+
+    private static IResult ProvisioningFailed(string? detail) =>
+        Results.Problem(
+            statusCode: StatusCodes.Status500InternalServerError,
+            title: "Provisioning failed",
+            detail: detail ?? "The account could not be provisioned, and the identity was not removed.",
+            extensions: new Dictionary<string, object?> { ["code"] = ErrorCodes.ProvisioningFailed });
 
     private static IResult InvalidState(string detail) =>
         Results.Problem(
