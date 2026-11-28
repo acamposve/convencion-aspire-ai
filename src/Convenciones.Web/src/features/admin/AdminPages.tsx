@@ -22,10 +22,14 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useCallback, useEffect, useState } from 'react';
 import { PageHeader, EmptyState } from '../../components/PageHeader';
+import { ErrorNotice } from '../../components/ErrorNotice';
 import { useServices } from '../../services';
+import { useCapabilities } from '../auth/useCapabilities';
+import { useSession } from '../auth/SessionProvider';
 import type {
   AuditEntryView,
   CapabilityView,
+  Company,
   RoleView,
   UserSummary,
 } from '../../lib/api';
@@ -37,8 +41,11 @@ const PAGE_SIZE = 10;
 
 export function UsersPage() {
   const { api } = useServices();
+  const { me } = useSession();
+  const { has } = useCapabilities();
   const [items, setItems] = useState<UserSummary[]>([]);
   const [roles, setRoles] = useState<RoleView[]>([]);
+  const [companies, setCompanies] = useState<Company[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [term, setTerm] = useState('');
@@ -47,19 +54,25 @@ export function UsersPage() {
   const [creating, setCreating] = useState(false);
   const [editingRoles, setEditingRoles] = useState<UserSummary | null>(null);
 
+  // Only an account that may see every company gets to choose one; everyone else can only invite into
+  // their own, which is what the API enforces anyway (ADR-030).
+  const canChooseCompany = has('company.read_all');
+
   const load = useCallback(async () => {
     try {
-      const [list, roleList] = await Promise.all([
+      const [list, roleList, companyList] = await Promise.all([
         api.listUsers({ page, pageSize: PAGE_SIZE, q: term === '' ? null : term }),
         api.listRoles(),
+        canChooseCompany ? api.listCompanies(1, 100) : Promise.resolve(null),
       ]);
       setItems(list.items);
       setTotal(list.total);
       setRoles(roleList);
+      setCompanies(companyList?.items ?? []);
     } catch (failure) {
       setError(describeError(failure));
     }
-  }, [api, page, term]);
+  }, [api, canChooseCompany, page, term]);
 
   useEffect(() => {
     void load();
@@ -84,7 +97,7 @@ export function UsersPage() {
         subtitle="Altas, bloqueo y roles. El bloqueo surte efecto en la siguiente petición, sin esperar a que caduque el token."
         actions={
           <Button variant="contained" onClick={() => setCreating(true)}>
-            Nuevo usuario
+            Invitar usuario
           </Button>
         }
       />
@@ -157,14 +170,17 @@ export function UsersPage() {
         />
       </Box>
 
-      <CreateUserDialog
+      <InviteUserDialog
         open={creating}
         roles={roles}
+        companies={companies}
+        defaultCompanyId={me?.companyId ?? null}
+        canChooseCompany={canChooseCompany}
         onClose={() => setCreating(false)}
         onSubmit={async (input) => {
-          await api.createUser(input);
+          await api.inviteUser(input);
           setCreating(false);
-          setNotice('Usuario creado.');
+          setNotice(`Invitación enviada a ${input.email}.`);
           await load();
         }}
       />
@@ -189,52 +205,153 @@ export function UsersPage() {
   );
 }
 
-function CreateUserDialog({
+/**
+ * Inviting a user (#146b, ADR-030).
+ *
+ * There is no subject field: the API creates the identity and sends the invitation, and the person
+ * chooses their password. This application never handles a credential.
+ *
+ * The company is required — an account without one sees an empty product, which is the defect this
+ * work started from — and it is fixed for an administrator who can only administer their own, which
+ * is also what the API enforces with 403.
+ */
+function InviteUserDialog({
   open,
   roles,
+  companies,
+  defaultCompanyId,
+  canChooseCompany,
   onClose,
   onSubmit,
 }: {
   open: boolean;
   roles: RoleView[];
+  companies: Company[];
+  defaultCompanyId: string | null;
+  canChooseCompany: boolean;
   onClose: () => void;
   onSubmit: (input: {
-    subject: string;
     email: string;
     displayName: string;
+    companyId: string;
     roleKeys: string[];
   }) => Promise<void>;
 }) {
-  const [subject, setSubject] = useState('');
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [companyId, setCompanyId] = useState('');
   const [roleKeys, setRoleKeys] = useState<string[]>(['editor']);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<UiError | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  // A fresh dialog: the previous attempt's values and error must not leak into the next invitation.
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    setEmail('');
+    setDisplayName('');
+    setCompanyId(canChooseCompany ? (companies[0]?.id ?? '') : (defaultCompanyId ?? ''));
+    setRoleKeys(['editor']);
+    setError(null);
+    setSubmitting(false);
+  }, [canChooseCompany, companies, defaultCompanyId, open]);
+
+  const submit = async () => {
+    const validation = firstError([
+      requiredText(email, 'Indique el correo.'),
+      requiredText(displayName, 'Indique el nombre.'),
+      requiredText(companyId, 'Indique la empresa.'),
+      roleKeys.length === 0 ? 'Seleccione al menos un rol.' : null,
+    ]);
+
+    if (validation) {
+      setError({ code: 'validation_failed', detail: validation });
+      return;
+    }
+
+    setError(null);
+    setSubmitting(true);
+
+    try {
+      await onSubmit({ email: email.trim(), displayName: displayName.trim(), companyId, roleKeys });
+    } catch (failure) {
+      // The API's code (conflict, forbidden, identity_provider_unavailable…) is what a support
+      // conversation needs; ErrorNotice shows it next to the detail.
+      setError(describeError(failure));
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="create-user">
-      <DialogTitle id="create-user">Nuevo usuario</DialogTitle>
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="invite-user">
+      <DialogTitle id="invite-user">Invitar usuario</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
-          {error ? <Alert severity="error">{error}</Alert> : null}
+          {error ? <ErrorNotice error={error} title="No se pudo invitar" /> : null}
+
           <Typography variant="caption" color="text.secondary">
-            El identificador es el sujeto de Supabase Auth. Esta aplicación no crea credenciales ni contraseñas.
+            Se creará la cuenta y se enviará un correo para que la persona elija su contraseña. Esta
+            aplicación no crea ni muestra contraseñas.
           </Typography>
+
           <TextField
-            label="Sujeto (UUID de Supabase)"
-            value={subject}
-            onChange={(event) => setSubject(event.target.value)}
+            label="Correo"
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
             required
-            helperText="El id del usuario en Supabase Auth, no su correo."
+            fullWidth
           />
-          <TextField label="Correo" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
+
           <TextField
             label="Nombre"
             value={displayName}
             onChange={(event) => setDisplayName(event.target.value)}
             required
+            fullWidth
           />
-          <TextField select label="Roles" value={roleKeys} onChange={(event) => setRoleKeys([event.target.value])} required>
+
+          {canChooseCompany ? (
+            <TextField
+              select
+              label="Empresa"
+              value={companyId}
+              onChange={(event) => setCompanyId(event.target.value)}
+              required
+              fullWidth
+              helperText="La persona solo verá los datos de esta empresa."
+            >
+              {companies.map((company) => (
+                <MenuItem key={company.id} value={company.id}>
+                  {company.name}
+                </MenuItem>
+              ))}
+            </TextField>
+          ) : (
+            <TextField
+              label="Empresa"
+              value={defaultCompanyId ?? ''}
+              disabled
+              fullWidth
+              helperText={
+                defaultCompanyId
+                  ? 'Tu cuenta solo puede invitar a usuarios de su propia empresa.'
+                  : 'Tu cuenta no tiene empresa asignada; pide a un administrador que te la asigne.'
+              }
+            />
+          )}
+
+          <TextField
+            select
+            label="Roles"
+            value={roleKeys}
+            onChange={(event) => setRoleKeys([event.target.value])}
+            required
+            fullWidth
+          >
             {roles.map((role) => (
               <MenuItem key={role.key} value={role.key}>
                 {role.name}
@@ -244,28 +361,11 @@ function CreateUserDialog({
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancelar</Button>
-        <Button
-          variant="contained"
-          onClick={() => {
-            const validation = firstError([
-              requiredText(subject, 'Indique el sujeto.'),
-              requiredText(email, 'Indique el correo.'),
-              requiredText(displayName, 'Indique el nombre.'),
-              roleKeys.length === 0 ? 'Seleccione al menos un rol.' : null,
-            ]);
-
-            if (validation) {
-              setError(validation);
-              return;
-            }
-
-            void onSubmit({ subject: subject.trim(), email: email.trim(), displayName: displayName.trim(), roleKeys }).catch(
-              (failure: unknown) => setError(describeError(failure).detail),
-            );
-          }}
-        >
-          Crear
+        <Button onClick={onClose} disabled={submitting}>
+          Cancelar
+        </Button>
+        <Button variant="contained" onClick={() => void submit()} disabled={submitting}>
+          Enviar invitación
         </Button>
       </DialogActions>
     </Dialog>

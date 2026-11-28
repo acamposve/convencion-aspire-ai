@@ -6,6 +6,7 @@ import { theme } from './theme';
 import { ServicesProvider, type AppServices } from './services';
 import { SessionProvider } from './features/auth/SessionProvider';
 import { LoginPage } from './features/auth/LoginPage';
+import { SetPasswordPage } from './features/auth/SetPasswordPage';
 import { RequireSession } from './features/auth/RequireSession';
 import { DocumentsPage } from './features/documents/DocumentsPage';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -61,6 +62,9 @@ export function App({ services }: { services: AppServices }) {
             <Route path="/portal" element={<PortalPage />} />
 
             <Route path="/login" element={<LoginPage />} />
+
+            {/* Public on purpose: an invited person has no session yet (#146b, ADR-030). */}
+            <Route path="/auth/set-password" element={<SetPasswordPage />} />
             <Route element={<RequireSession />}>
               <Route path="/" element={<Navigate to="/documents" replace />} />
               <Route path="/documents" element={<DocumentsPage />} />

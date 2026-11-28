@@ -52,6 +52,16 @@ const AUTH_DETAILS: Record<string, string> = {
   invalid_credentials: 'El correo o la contraseña no son correctos.',
   validation_failed: 'Los datos de la sesión no son válidos.',
   invalid_token: 'El token no pudo utilizarse. Verifique que sea un token vigente.',
+
+  // Invitation and recovery flow (#146b). The provider's own message is never shown: these say what
+  // the person can do next.
+  auth_link_invalid: 'El enlace no es válido o ha caducado. Puedes solicitar uno nuevo.',
+  otp_expired: 'El enlace ha caducado. Puedes solicitar uno nuevo.',
+  password_not_set: 'No se pudo establecer la contraseña. Inténtalo de nuevo.',
+  weak_password: 'La contraseña no cumple los requisitos mínimos del entorno.',
+  same_password: 'La contraseña nueva debe ser distinta de la anterior.',
+  reset_not_sent: 'No se pudo enviar el enlace de recuperación. Inténtalo más tarde.',
+  over_email_send_rate_limit: 'Se han pedido demasiados enlaces seguidos. Espera unos minutos.',
 };
 
 export function describeError(error: unknown): UiError {
@@ -67,7 +77,7 @@ export function describeError(error: unknown): UiError {
   if (error instanceof AuthError) {
     return {
       code: error.code,
-      detail: AUTH_DETAILS[error.code] ?? 'No se pudo iniciar sesión.',
+      detail: AUTH_DETAILS[error.code] ?? 'No se pudo completar la autenticación.',
     };
   }
 
