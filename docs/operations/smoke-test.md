@@ -91,9 +91,20 @@ state, configuration names, dotfile protection, provider reachability, recent fa
 
 ## 4. Cleanup, and why the identity survives
 
-`teardown` unpublishes, deletes the tenant's storage objects through the service API, deletes its
-documents, agreements, clauses, runs, attempts, extracted clauses, classifications, usage rows and
-processing quota usage, and then **asserts that the tenant holds zero rows**.
+`teardown` runs in this order, and the order is the point:
+
+1. **Unpublish, best effort.** It needs a session, and cleanup must not depend on one: if the account is
+   disabled, the rotated password no longer matches the state file, or Auth returns 5xx, the rows are
+   deleted anyway. The `exit` lives inside `api_token`'s subshell, so a failure there cannot abort the
+   stage.
+2. **Storage objects before rows**, through the service API. The HTTP status of each delete is checked
+   (200, 204 and 404 succeed), the paths come from a query whose exit status is checked, and the number of
+   successful deletions is compared with the document count — a mismatch fails the stage. The row is the
+   only record of where the bytes are, so an object skipped here becomes an orphan nobody can find again.
+3. **Rows, in one transaction**, including `platform.ai_budget_shadow`: its `run_id` and `attempt_id` are
+   `on delete restrict`, so leaving it out would revert the whole block. A single statement that fails
+   leaves the tenant whole instead of half-cleaned.
+4. **Verification**: the count covers all the tables the block touches, not four of them.
 
 The tenant, its account and the `smoke_tester` role are **not** deleted. That is not an oversight:
 
@@ -108,10 +119,15 @@ staging-only (`platform.role.key = 'smoke_tester'`, `is_system = false`) and is 
 [`smoke-tenants.sql`](smoke-tenants.sql), exactly like the exercise's `ai_staging_tester`; it cannot
 administer users, companies, quotas or the platform.
 
-**Related observation (not changed here):** `scripts/staging/teardown.sh` deletes `platform.user_account`
-rows for the exercise users. Once those users have audit rows — for example after deleting a document
-through the API, which is audited — that statement will fail the same way and abort the teardown block.
-That belongs to #47 and is reported, not silently patched in this slice.
+**Two layers of cleanup.** The `run` step carries the timeout (`15` minutes), so an expired step still
+reaches the `if: always()` teardown; a job-level timeout would kill the job and skip it. A separate
+`cleanup` job with `needs: flows` repeats the teardown whatever happened to the job, including
+cancellation. The teardown is idempotent: with no state it exits 0.
+
+**The exercise teardown (#133).** `scripts/staging/teardown.sh` used to delete `platform.user_account`,
+which the trigger above rejects; with `ON_ERROR_STOP` the whole block reverted and the tenant stayed
+unclean — that is why the 2026-11-01 and 2026-11-07 exercises were never torn down. It now keeps the Auth
+accounts, verifies every storage delete, and asserts that all content tables are empty for both companies.
 
 ## 5. What the gate does not cover
 
@@ -167,6 +183,10 @@ made, and the teardown left nothing behind. A partial pass is a rejected release
 | `400` on `POST /agreements/{id}/clauses` | The heading id came from `/comparison/headings`, which returns **groups** with nested headings; a group id is not a heading id | The gate picks a heading from a group without an economic-comparison requirement; every failure now prints the API problem document |
 | `no smoke state` on `run` | `provision` was not executed | Run `provision` first |
 | `teardown` fails on a row count | A foreign key still references the tenant's content | Read the failing count; the SQL block is ordered by dependency and adding a new table to a flow means adding it to the block |
+| `deleting storage object '…' answered 5xx` | The service key lost the bucket permission, or Storage is down | Do not rerun blindly: the rows are still there because the stage stops before the SQL block. Fix access, then rerun `teardown` |
+| `deleted N storage object(s) but the tenant holds M document(s)` | The path query answered partially | Rerun `teardown`; it is idempotent and 404 counts as deleted |
+| `no session available; unpublish skipped` | The smoke account is disabled or its password rotated | Not a failure: the rows are removed anyway. Sign in once by hand if the portal must be checked |
+| `the exercise companies still hold N row(s) after teardown` | A new table with `company_id` was added and is missing from the block | Add it to both the delete block and the count |
 
 ## 8. Open items
 

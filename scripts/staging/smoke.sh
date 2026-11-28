@@ -90,12 +90,14 @@ api() {
 
 json() { jq -r "$1" "$BODY"; }
 
+# Returns the HTTP status instead of swallowing the result: the caller decides what counts as success.
+# A 404 is success (the object is already gone), and everything else has to be seen.
 storage_delete() {
   local path="$1"
-  curl -sS -o /dev/null -X DELETE \
+  curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
     -H "apikey: $SUPABASE_SERVICE_KEY" \
     -H "Authorization: Bearer $SUPABASE_SERVICE_KEY" \
-    "$SUPABASE_URL/storage/v1/object/documents/$path" || true
+    "$SUPABASE_URL/storage/v1/object/documents/$path"
 }
 
 print_plan() {
@@ -343,7 +345,7 @@ run_flows() {
 }
 
 teardown() {
-  local token code paths path left
+  local token code paths path expected deleted left
 
   state_exists || {
     echo "no smoke state; nothing to clean (the worker is not touched by this gate)"
@@ -351,25 +353,52 @@ teardown() {
   }
   load_state
 
-  token="$(api_token "$EMAIL" "$PASSWORD")"
+  # 1. Unpublish is best effort and it is NOT a precondition. It needs a session, and this stage must
+  #    not depend on one: if the account is disabled, the rotated password no longer matches the state
+  #    file or Auth returns 5xx, the rows still have to be deleted. The `exit` inside api_token happens
+  #    in a subshell, so a failure here cannot abort the cleanup.
+  if token="$(api_token "$EMAIL" "$PASSWORD" 2>/dev/null)" && [ -n "$token" ]; then
+    code="$(api GET /agreements "$token")"
 
-  # Unpublish first: a published synthetic agreement must not outlive the run.
-  code="$(api GET /agreements "$token")"
-  expect "list agreements before teardown" "$code" 200
-  while read -r agreement; do
-    [ -n "$agreement" ] || continue
-    api POST "/agreements/$agreement/unpublish" "$token" >/dev/null || true
-  done < <(jq -r '.items[]?.id // empty' "$BODY")
+    if [ "$code" = "200" ]; then
+      while read -r agreement; do
+        [ -n "$agreement" ] || continue
+        api POST "/agreements/$agreement/unpublish" "$token" >/dev/null || true
+      done < <(jq -r '.items[]?.id // empty' "$BODY")
+    else
+      echo "could not list agreements (HTTP $code); unpublish skipped" >&2
+    fi
+  else
+    echo "no session available; unpublish skipped (the rows are removed below regardless)" >&2
+  fi
 
-  # Objects before rows: the row is the only record of where the bytes are.
-  mapfile -t paths < <(psql_scalar "select storage_path from platform.document where company_id = '$COMPANY';")
-  for path in "${paths[@]:-}"; do
+  # 2. Objects before rows: the row is the only record of where the bytes are. The paths go into a
+  #    variable whose exit status is checked — a failed substitution used to leave the list empty, skip
+  #    every delete and then remove the rows, orphaning the objects with no way to find them.
+  paths="$(psql_scalar "select storage_path from platform.document where company_id = '$COMPANY';")" ||
+    fail "could not read the tenant's storage paths; refusing to delete rows and orphan the objects"
+  expected="$(psql_scalar "select count(*) from platform.document where company_id = '$COMPANY';")" ||
+    fail "could not count the tenant's documents"
+
+  deleted=0
+  while IFS= read -r path; do
     [ -n "$path" ] || continue
-    storage_delete "$path"
-  done
+    code="$(storage_delete "$path")"
 
+    case "$code" in
+      200 | 204 | 404) deleted=$((deleted + 1)) ;;
+      *) fail "deleting storage object '$path' answered $code" ;;
+    esac
+  done <<<"$paths"
+
+  [ "$deleted" -ge "$expected" ] ||
+    fail "deleted $deleted storage object(s) but the tenant holds $expected document(s)"
+
+  # 3. Rows, in one transaction: a single failure reverts the whole block instead of leaving half a
+  #    tenant behind (which is what ai_budget_shadow's restrict FKs would cause).
   psql_run -c "
     delete from platform.ai_usage_record where company_id = '$COMPANY';
+    delete from platform.ai_budget_shadow where company_id = '$COMPANY';
     delete from platform.ai_budget_reservation where company_id = '$COMPANY';
     delete from platform.ai_budget_audit where company_id = '$COMPANY';
     delete from platform.ai_budget where company_id = '$COMPANY';
@@ -385,14 +414,31 @@ teardown() {
     delete from platform.processing_usage where company_id = '$COMPANY';
   " >/dev/null
 
-  left="$(psql_scalar "select (select count(*) from platform.document where company_id = '$COMPANY') + (select count(*) from app.agreement where company_id = '$COMPANY') + (select count(*) from platform.processing_run where company_id = '$COMPANY') + (select count(*) from platform.ai_usage_record where company_id = '$COMPANY');")"
+  # 4. Verify against every table the block touches, not four of them: a table that slips out of the
+  #    list would otherwise leave rows and the gate would still be green.
+  left="$(psql_scalar "
+    select (select count(*) from platform.document where company_id = '$COMPANY')
+         + (select count(*) from app.agreement where company_id = '$COMPANY')
+         + (select count(*) from platform.processing_run where company_id = '$COMPANY')
+         + (select count(*) from platform.processing_attempt where company_id = '$COMPANY')
+         + (select count(*) from platform.processing_usage where company_id = '$COMPANY')
+         + (select count(*) from platform.ai_usage_record where company_id = '$COMPANY')
+         + (select count(*) from platform.ai_budget_shadow where company_id = '$COMPANY')
+         + (select count(*) from platform.ai_budget_reservation where company_id = '$COMPANY')
+         + (select count(*) from platform.ai_budget_audit where company_id = '$COMPANY')
+         + (select count(*) from platform.ai_budget where company_id = '$COMPANY')
+         + (select count(*) from platform.clause_classification where company_id = '$COMPANY')
+         + (select count(*) from platform.extracted_clause where company_id = '$COMPANY')
+         + (select count(*) from platform.document_object_deletion where company_id = '$COMPANY')
+         + (select count(*) from platform.document_text
+              where document_id in (select id from platform.document where company_id = '$COMPANY'));")"
   [ "$left" = "0" ] || fail "the smoke tenant still holds $left row(s) after teardown"
 
   {
     echo "### Release smoke gate - teardown"
     echo ""
-    echo "- tenant \`$COMPANY\`: documents, agreements, runs and usage removed; \`$left\` rows left"
-    echo "- storage objects for the tenant deleted through the service API"
+    echo "- tenant \`$COMPANY\`: $deleted of $expected storage object(s) removed, \`$left\` rows left across the cleaned tables"
+    echo "- unpublish is best effort: it never blocks the cleanup when there is no session"
     echo "- the tenant, its role and its account are kept for reuse (append-only audit, see the script header)"
   } >>"$SUMMARY"
 }
