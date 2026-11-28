@@ -233,3 +233,49 @@ select 'VE', 'Venezuela'
 where not exists (
     select 1 from app.country c where c.code = 'VE'
 );
+
+-- -------------------------------------------------------------------------------------
+-- Company catalogs: sector, type and state (#138b)
+--
+-- The comparison filters draw their options from these three tables, and `GET /companies/catalogs`
+-- returns only active sectors and types. Without rows here the screen hides its selectors — correct
+-- behaviour, but useless: a company cannot be classified against an empty catalog.
+--
+-- Reference data, so it lives in the seed and never in a migration: a restore applies migrations but
+-- not the seed, and reference rows created by a migration arrive with random ids that collide with the
+-- ones in the backup (P1-007 §2). Idempotent by name, matching the rest of this file.
+--
+-- States hang off the country seeded just above: `app.state.country_id` is NOT NULL.
+-- -------------------------------------------------------------------------------------
+insert into app.company_sector (name, description, sort_order)
+select v.name, v.description, v.sort_order
+from (values
+    ('Privado', 'Empresas de capital privado',      10),
+    ('Público', 'Entidades del sector público',     20),
+    ('Mixto',   'Capital mixto, público y privado', 30)
+) as v(name, description, sort_order)
+where not exists (
+    select 1 from app.company_sector s
+    where lower(trim(s.name)) = lower(trim(v.name))
+);
+
+insert into app.company_type (name, description, sort_order)
+select v.name, v.description, v.sort_order
+from (values
+    ('Pequeña', 'Hasta 50 trabajadores',       10),
+    ('Mediana', 'Entre 51 y 200 trabajadores', 20),
+    ('Grande',  'Más de 200 trabajadores',     30)
+) as v(name, description, sort_order)
+where not exists (
+    select 1 from app.company_type t
+    where lower(trim(t.name)) = lower(trim(v.name))
+);
+
+insert into app.state (country_id, name)
+select country.id, v.name
+from (values ('Distrito Capital'), ('Miranda'), ('Carabobo')) as v(name)
+join app.country country on country.code = 'VE'
+where not exists (
+    select 1 from app.state s
+    where s.country_id = country.id and lower(trim(s.name)) = lower(trim(v.name))
+);
