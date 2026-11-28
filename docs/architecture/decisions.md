@@ -632,11 +632,14 @@ every user created from the application has no company and sees an empty product
    reset — which does not exist today — arrives with the same work. The requirement is **length: twelve
    characters minimum, with no composition rules** (NIST SP 800-63B), enforced in the screen and in the
    Supabase Auth project settings.
-3. **The temporary session does not outlive the act.** On that route the token is exchanged explicitly
-   (`exchangeCodeForSession` for the PKCE code; the implicit fragment for older links), so the global
+3. **The temporary session does not outlive the act.** On that route the token is adopted explicitly (the
+   implicit fragment — `#access_token` — because the link has to work in whatever tab or device opens the
+   email; a `?code=` is still accepted for a project configured for PKCE), so the global
    `detectSessionInUrl: false` and the in-memory-only token policy stay untouched. On success the screen
    **signs out that session** and redirects to `/login` with a confirmation, leaving no recovered session
-   behind.
+   behind. PKCE was the first choice and was reverted: its verifier lives in the tab that requested the
+   link, and with `persistSession: false` the link failed as soon as it was opened anywhere else — which
+   is the normal way an email link is used.
 4. **`companyId` is required, and bounded by the caller's own company.** An account without a company is a
    defect, not a valid state. The API rejects a missing `companyId` with `400` and one that is not the
    authenticated administrator's with **`403`**, for every role: `user.manage` administers accounts, not

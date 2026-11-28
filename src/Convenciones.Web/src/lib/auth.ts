@@ -20,8 +20,8 @@ export interface AuthClient {
   getAccessToken(): Promise<string | null>;
 
   /**
-   * Consumes an invitation or recovery link: exchanges the PKCE `code`, or adopts the tokens of an
-   * implicit fragment. Throws `auth_link_invalid` when the URL carries neither.
+   * Consumes an invitation or recovery link: adopts the tokens of the fragment, or exchanges a PKCE
+   * `code` if the project ever mints one. Throws `auth_link_invalid` when the URL carries neither.
    */
   completeAuthRedirect(url: string): Promise<void>;
 
@@ -42,9 +42,13 @@ export interface AuthClient {
  * nothing in `localStorage` for an XSS to read. The cost is that a page reload signs the user out;
  * the security model prefers that to a stored token.
  *
- * `flowType: 'pkce'` makes invitation links arrive as a `?code=` we exchange explicitly. That is
- * required for `detectSessionInUrl: false` to stay honest: nothing is picked up implicitly, and the
- * screen decides when a token is consumed.
+ * `flowType: 'implicit'` is deliberate too, and it is what makes email links work. With PKCE the
+ * recovery link carries a `code` that can only be exchanged on the browser tab that requested it, in
+ * the same session — and this client keeps nothing between tabs by design (`persistSession: false`),
+ * so opening the email in a new tab or on another device failed. The implicit flow returns the tokens
+ * in the fragment, which any tab can adopt, and it is the shape the server already mints for an
+ * invitation (`POST /invite` sends no `code_challenge`). A `?code=` is still accepted for a project
+ * configured for PKCE; it is the fallback now, not the road.
  */
 export class SupabaseAuthClient implements AuthClient {
   readonly isConfigured = true;
@@ -58,7 +62,7 @@ export class SupabaseAuthClient implements AuthClient {
           persistSession: false,
           autoRefreshToken: true,
           detectSessionInUrl: false,
-          flowType: 'pkce',
+          flowType: 'implicit',
         },
       });
   }
@@ -86,8 +90,8 @@ export class SupabaseAuthClient implements AuthClient {
   async completeAuthRedirect(url: string): Promise<void> {
     const parsed = new URL(url);
 
-    // A link that failed at the provider says so in the fragment; report the provider's code, not a
-    // generic message, so the screen can tell "expired" from "already used".
+    // A link that failed at the provider says so in the fragment (and sometimes in the query, as
+    // staging showed); report the provider's code so the screen can tell "expired" from "already used".
     const fragmentParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
     const providerError = fragmentParams.get('error_code') ?? parsed.searchParams.get('error_code');
 
@@ -95,20 +99,8 @@ export class SupabaseAuthClient implements AuthClient {
       throw new AuthError(providerError, 'El enlace no es válido o ha caducado.');
     }
 
-    const code = parsed.searchParams.get('code');
-
-    if (code) {
-      const { error } = await this.client.auth.exchangeCodeForSession(code);
-
-      if (error) {
-        throw new AuthError(error.code ?? 'auth_link_invalid', 'El enlace no es válido o ha caducado.');
-      }
-
-      return;
-    }
-
-    // Implicit links still exist (an older project setting, or a link minted before PKCE). Adopting
-    // the fragment keeps the screen working instead of failing on a deployment detail.
+    // The normal path: the implicit flow hands the tokens in the fragment, which any tab can adopt —
+    // that is the whole reason this client uses it (see the class comment).
     const accessToken = fragmentParams.get('access_token');
     const refreshToken = fragmentParams.get('refresh_token');
 
@@ -117,6 +109,20 @@ export class SupabaseAuthClient implements AuthClient {
         access_token: accessToken,
         refresh_token: refreshToken,
       });
+
+      if (error) {
+        throw new AuthError(error.code ?? 'auth_link_invalid', 'El enlace no es válido o ha caducado.');
+      }
+
+      return;
+    }
+
+    // Fallback for a project configured for PKCE: exchange the code. It needs the verifier of the tab
+    // that asked for the link, which is why this is not the primary path.
+    const code = parsed.searchParams.get('code');
+
+    if (code) {
+      const { error } = await this.client.auth.exchangeCodeForSession(code);
 
       if (error) {
         throw new AuthError(error.code ?? 'auth_link_invalid', 'El enlace no es válido o ha caducado.');

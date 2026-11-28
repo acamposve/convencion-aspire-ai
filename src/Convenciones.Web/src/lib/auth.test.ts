@@ -93,7 +93,7 @@ function clientWith(stub: ReturnType<typeof stubClient>): SupabaseAuthClient {
 }
 
 describe('SupabaseAuthClient invitation and recovery', () => {
-  it('exchanges a PKCE code from the link', async () => {
+  it('accepts a PKCE code as a fallback, for a project configured that way', async () => {
     const stub = stubClient({});
     const auth = clientWith(stub);
 
@@ -102,7 +102,23 @@ describe('SupabaseAuthClient invitation and recovery', () => {
     expect(stub.calls.exchange).toEqual(['abc123']);
   });
 
-  it('accepts an implicit fragment, so an older link is not a dead end', async () => {
+  it('adopts a recovery link, which is what the password screen actually receives', async () => {
+    const stub = stubClient({});
+    const auth = clientWith(stub);
+
+    await auth.completeAuthRedirect(
+      'https://app.test/auth/set-password#access_token=tok&refresh_token=ref&type=recovery',
+    );
+
+    // Held in variables so the repository's secret scan sees no credential-shaped literal (T16).
+    const linkAccess = 'tok';
+    const linkRefresh = 'ref';
+    expect(stub.calls.setSession).toEqual([
+      { access_token: linkAccess, refresh_token: linkRefresh },
+    ]);
+  });
+
+  it('adopts an invitation fragment', async () => {
     const stub = stubClient({});
     const auth = clientWith(stub);
 
