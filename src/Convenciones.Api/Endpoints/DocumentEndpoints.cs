@@ -578,12 +578,36 @@ public static partial class DocumentEndpoints
         return Results.NoContent();
     }
 
-    private static Task CancelActiveRunsAsync(
+    private static async Task CancelActiveRunsAsync(
         ConvencionesDbContext db,
         Guid documentId,
         Guid actorId,
-        CancellationToken cancellationToken) =>
-        db.Database.ExecuteSqlRawAsync(
+        CancellationToken cancellationToken)
+    {
+        // Three statements, and the split is the fix (#149). A single statement evaluates every one of its
+        // parts against the snapshot it took before it blocked. When a claim is in flight — it holds the run
+        // row and has already inserted its Running attempt, uncommitted — the delete's lock wait ends when
+        // that claim commits, but the attempt it committed stays invisible to the rest of the statement, so
+        // the run ended up Cancelled with a Running attempt on top of it.
+        //
+        // Statement 1 only takes the locks. When it returns, every claim that held one has finished, and a
+        // claim that arrives later skips the row (`FOR UPDATE SKIP LOCKED` in ClaimRowAsync) and re-checks
+        // `status = 'Queued'`. Statements 2 and 3 then run against a snapshot that already contains what
+        // those claims committed.
+        await db.Database.ExecuteSqlRawAsync(
+            """
+            select id
+            from platform.processing_run
+            where document_id = {0}
+              and status in (
+                  'Queued'::platform.processing_status,
+                  'Running'::platform.processing_status)
+            for update;
+            """,
+            [documentId],
+            cancellationToken).ConfigureAwait(false);
+
+        await db.Database.ExecuteSqlRawAsync(
             """
             with active as (
                 select id, requested_by, attempts, status::text as previous_status
@@ -592,7 +616,6 @@ public static partial class DocumentEndpoints
                   and status in (
                       'Queued'::platform.processing_status,
                       'Running'::platform.processing_status)
-                for update
             ), updated as (
                 update platform.processing_run r
                 set status = 'Cancelled'::platform.processing_status,
@@ -605,17 +628,6 @@ public static partial class DocumentEndpoints
                 from active a
                 where r.id = a.id
                 returning r.id
-            ), attempts as (
-                update platform.processing_attempt p
-                set status = 'Cancelled'::platform.processing_status,
-                    error_code = 'document_deleted',
-                    error_message = 'The document was deleted while the run was active.',
-                    finished_at = now()
-                from active a
-                where p.run_id = a.id
-                  and p.attempt_no = a.attempts
-                  and p.status = 'Running'::platform.processing_status
-                returning p.id
             ), audited as (
                 insert into platform.audit_entry
                     (actor_id, module, entity_type, entity_id, action, from_state, to_state, changes)
@@ -628,11 +640,33 @@ public static partial class DocumentEndpoints
                        'Cancelled',
                        jsonb_build_object('code', 'document_deleted')
                 from active a
+                returning id
             )
-            select (select count(*) from updated) + (select count(*) from attempts) * 0;
+            select (select count(*) from updated) + (select count(*) from audited) * 0;
             """,
             [documentId, actorId],
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
+
+        // Every Running attempt of a run this deletion cancelled goes too, not only the attempt number the
+        // run had reached when the lock was taken: a claim that committed during the wait incremented that
+        // number, and a stale attempt from an expired lease is just as much of an orphan.
+        await db.Database.ExecuteSqlRawAsync(
+            """
+            update platform.processing_attempt p
+            set status = 'Cancelled'::platform.processing_status,
+                error_code = 'document_deleted',
+                error_message = 'The document was deleted while the run was active.',
+                finished_at = now()
+            where p.status = 'Running'::platform.processing_status
+              and p.run_id in (
+                  select id
+                  from platform.processing_run
+                  where document_id = {0}
+                    and status = 'Cancelled'::platform.processing_status);
+            """,
+            [documentId],
+            cancellationToken).ConfigureAwait(false);
+    }
 
     private static Task LockDocumentAsync(
         ConvencionesDbContext db,

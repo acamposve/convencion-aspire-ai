@@ -129,6 +129,77 @@ public sealed class ClaimDeleteRaceTests(DocumentsFixture fixture) : IAsyncLifet
     }
 
     [Fact]
+    public async Task Claim_still_in_flight_when_the_delete_starts_leaves_no_running_attempt()
+    {
+        // #149, deterministic. A barrier makes the interleaving a lottery: this test forces the one that
+        // matters. The claim has already moved the run to Running and inserted its Running attempt, but it
+        // has not committed. The delete then starts and blocks on the run row. Whatever the claim commits
+        // must end up cancelled, because no attempt may outlive the run it belongs to.
+        var document = await CreateDocumentAndRunAsync(CompanyA);
+        using var host = new ApiFactory(fixture.ConnectionString);
+        using var client = ClientFor(host, EditorA);
+        var version = await RowVersionAsync(client, document);
+
+        var runId = Guid.Parse(
+            await ScalarAsync($"select id::text from platform.processing_run where document_id = '{document}'"));
+        var attemptId = Guid.NewGuid();
+
+        await using var claimConnection = new NpgsqlConnection(fixture.ConnectionString);
+        await claimConnection.OpenAsync();
+        await using var claimTransaction = await claimConnection.BeginTransactionAsync();
+
+        // The same two statements ProcessingQueue.ClaimAsync runs, left uncommitted.
+        await using (var claim = new NpgsqlCommand(
+            """
+            update platform.processing_run
+            set status = 'Running'::platform.processing_status,
+                stage = 'Preparing',
+                started_at = now(),
+                lease_expires_at = now() + interval '60 seconds',
+                attempts = attempts + 1,
+                updated_at = now()
+            where id = @run;
+
+            insert into platform.processing_attempt (id, run_id, company_id, attempt_no, status, started_at)
+            values (@attempt, @run, @company, 1, 'Running'::platform.processing_status, now());
+            """, claimConnection, claimTransaction))
+        {
+            claim.Parameters.AddWithValue("run", runId);
+            claim.Parameters.AddWithValue("attempt", attemptId);
+            claim.Parameters.AddWithValue("company", CompanyA);
+            await claim.ExecuteNonQueryAsync();
+        }
+
+        var delete = DeleteAsync(client, document, version);
+
+        // Wait for the delete to be blocked on the run row instead of assuming it arrived in time.
+        var blocked = false;
+        for (var attempt = 0; attempt < 100 && !blocked; attempt++)
+        {
+            blocked = await ScalarAsync(
+                "select count(*) from pg_stat_activity " +
+                "where wait_event_type = 'Lock' and datname = current_database()") != "0";
+            if (!blocked)
+            {
+                await Task.Delay(50);
+            }
+        }
+
+        blocked.ShouldBeTrue("the delete never blocked on the run row that the in-flight claim holds");
+
+        await claimTransaction.CommitAsync();
+
+        var response = await delete;
+        response.StatusCode.ShouldBe(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
+
+        (await ScalarAsync($"select status::text from platform.processing_run where id = '{runId}'"))
+            .ShouldBe("Cancelled");
+        (await RunningAttemptCountAsync(runId)).ShouldBe(
+            0,
+            "the attempt the claim committed while the delete was blocked must be cancelled too");
+    }
+
+    [Fact]
     public async Task Delete_still_cancels_a_run_that_was_recovered_after_its_lease_expired()
     {
         var document = await CreateDocumentAndRunAsync(CompanyA);
