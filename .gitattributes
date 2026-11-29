@@ -6,6 +6,11 @@
 *.html  text
 *.md    text
 
+# Shell scripts run on Linux — CI runners, the droplet, the self-test service containers. A CRLF shebang or
+# a CRLF line anywhere makes `sh` and `bash` fail, so keep LF regardless of the checkout platform. All 17
+# tracked scripts were already LF in the index when this rule was added.
+*.sh    text eol=lf
+
 # Git hooks are POSIX shell scripts. They MUST keep LF endings: a CRLF shebang or a CRLF line
 # makes `sh` fail, which would silently disable the pre-push guard that protects `main`
 # (constitution Art. VIII.1, docs/operations/repository-settings.md).
