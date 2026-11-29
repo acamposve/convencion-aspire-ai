@@ -91,13 +91,20 @@ api() {
 json() { jq -r "$1" "$BODY"; }
 
 # Returns the HTTP status instead of swallowing the result: the caller decides what counts as success.
-# A 404 is success (the object is already gone), and everything else has to be seen.
+# A 404 is success (the object is already gone), and everything else has to be seen. Supabase Storage
+# answers HTTP 400 with a `{"statusCode":"404","error":"not_found",...}` body for an object that is already
+# gone, and that is the state a document deleted through the API leaves behind — the API removes the object
+# while the soft-deleted row stays — so the case is reported as the 404 it means instead of as a failure.
 storage_delete() {
-  local path="$1"
-  curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
+  local path="$1" code body
+  body="$(mktemp)"
+  code="$(curl -sS -o "$body" -w '%{http_code}' -X DELETE \
     -H "apikey: $SUPABASE_SERVICE_KEY" \
     -H "Authorization: Bearer $SUPABASE_SERVICE_KEY" \
-    "$SUPABASE_URL/storage/v1/object/documents/$path"
+    "$SUPABASE_URL/storage/v1/object/documents/$path")"
+  if [ "$code" = "400" ] && grep -q 'not_found' "$body"; then code=404; fi
+  rm -f "$body"
+  printf '%s' "$code"
 }
 
 print_plan() {

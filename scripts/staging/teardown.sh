@@ -43,10 +43,17 @@ expected="$(psql_scalar "select count(*) from platform.document where company_id
 deleted=0
 while IFS= read -r path; do
   [ -n "$path" ] || continue
-  code="$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
+  body="$(mktemp)"
+  code="$(curl -sS -o "$body" -w '%{http_code}' -X DELETE \
     -H "apikey: $SUPABASE_SERVICE_KEY" \
     -H "Authorization: Bearer $SUPABASE_SERVICE_KEY" \
     "$SUPABASE_URL/storage/v1/object/documents/$path")"
+
+  # An object that is already gone answers HTTP 400 with a not_found body, not 404, and that is the state a
+  # document deleted through the API leaves behind (the API removes the object, the row survives). Treat it
+  # as removed instead of failing the teardown on a file that is no longer there.
+  if [ "$code" = "400" ] && grep -q 'not_found' "$body"; then code=404; fi
+  rm -f "$body"
 
   case "$code" in
     200 | 204 | 404) deleted=$((deleted + 1)) ;;
