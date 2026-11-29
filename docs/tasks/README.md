@@ -3,14 +3,13 @@
 One Markdown file per task. Created **before** implementation, updated as it proceeds, committed in the
 same pull request as the task.
 
-**Current state (2026-11-29):** T1–T16 and T18 are implemented; T17 (Aspire) is still open and T19
-(operations) is **in progress** — slices A–C are written and slice D ran the release smoke gate on staging
-on 2026-11-29 (deploy `aab93bc`, run [46253191424](https://github.com/acamposve/convencion-aspire-ai/actions/runs/46253191424);
-gate run [46253394022](https://github.com/acamposve/convencion-aspire-ai/actions/runs/46253394022)), which
-closed T19 AC5 with real container logs. The production-v1 audit's remediation is merged except the AI quality gate — see
-[Production-readiness remediation](#production-readiness-remediation-production-v1-audit) below. The
-decisions that need the Product Owner are collected in
-[pending owner sign-offs](../operations/owner-signoffs.md).
+**Current state (2026-11-29):** T1–T16, T18 and **T19 are done**; T17 (Aspire) is still open and is the only
+task in the plan without an implementation. The production-v1 audit's remediation is merged except the AI
+quality gate — see [Production-readiness remediation](#production-readiness-remediation-production-v1-audit)
+below. The decisions that need the Product Owner are collected in
+[pending owner sign-offs](../operations/owner-signoffs.md); the items T19 deliberately did not decide
+(automatic daily backup, the Supabase-target drill, storage backup, SLO thresholds, the gate's standing
+authorization) are carried forward in [its record](task-19-production-readiness.md#left-undone--carried-forward).
 
 ## The rule
 
@@ -70,14 +69,17 @@ deployable.
 | T15 | [CI pipeline](task-15-ci.md) | T2 | **implemented** (#30) |
 | T16 | [Legacy removal and credential disposition](task-16-legacy-removal.md) | — | **implemented** (infrastructure decommissioned; rotation N/A) |
 | T17 | [Aspire investigation](task-17-aspire-investigation.md) | — | planned |
-| T18 | [Deployment](task-18-deployment.md) | T3, T7, T15 | **implemented** — live at `https://138-197-15-40.sslip.io` (worker disabled by default; last deploy 2026-11-29 at `aab93bc`) |
-| T19 | [Operations: keep it running](task-19-production-readiness.md) | T18 | **in progress** — slices A–C written; slice D verified on staging 2026-11-29: teardown leaves 0 rows in the cleaned tables, 0 storage objects under the tenant prefix, and the tenant, its account and its role grant are kept for reuse. AC5 met with real `api`/`worker`/`caddy` logs |
+| T18 | [Deployment](task-18-deployment.md) | T3, T7, T15 | **implemented** — live at `https://138-197-15-40.sslip.io` (worker disabled by default; last deploy 2026-11-29 at `72541f6`, run [46260515363](https://github.com/acamposve/convencion-aspire-ai/actions/runs/46260515363)) |
+| T19 | [Operations: keep it running](task-19-production-readiness.md) | T18 | **done (2026-11-29)** — the six acceptance criteria have verified evidence: restore drill timed (35.74 s) and its policy signed; every wired alert mapped to a runbook response; the release gate green on the deployed build with the tenant left empty; the ops probe failing P1 on unhealthy readiness and green on schedule 30 times; AC5 closed with 1,284 lines of real container logs and 0 secret matches; rotation schedule ratified with the decommissioned legacy credentials recorded as N/A. What is not decided is carried forward in the record's [§ Left undone](task-19-production-readiness.md#left-undone--carried-forward) |
 
 ### Production-readiness remediation *(production-v1 audit)*
 
-The 2026-11-08 audit ([executive summary](../audits/production-v1/00-executive-summary.md),
-[roadmap](../audits/production-v1/10-remediation-roadmap.md)) produced findings F-01–F-15. Their
-remediation lives in this directory. Status at 2026-11-22:
+The 2026-11-08 audit — whose records (**`00-executive-summary.md`**, **`10-remediation-roadmap.md`**,
+**`tasks/P1-006-validacion-ia.md`**) live in `docs/audits/production-v1/`, a directory this repository
+**ignores** (`.gitignore`: `docs/audits/*`) because it holds local audit records rather than versioned
+documentation — produced findings F-01–F-15. Those three names are written as code instead of links on
+purpose: linking them from a tracked file would show every reader a broken link. Their remediations live in
+this directory and are the versioned record. Status at 2026-11-29:
 
 | Record | Finding | Status |
 |---|---|---|
@@ -85,7 +87,7 @@ remediation lives in this directory. Status at 2026-11-22:
 | [P1-002/003 recovery and fencing](P1-002-003-recovery-fencing.md) | F-02, F-03 | implemented |
 | [P1-004 object deletion](P1-004-object-deletion.md) | F-04 | implemented |
 | [P1-005 cost metering](P1-005-cost-metering.md) | F-05 | metering, reservations and shadow/enforced budgets implemented; **budget policy open** |
-| [P1-006 AI quality validation](P1-006-ai-quality-validation.md) ([audit record](../audits/production-v1/tasks/P1-006-validacion-ia.md)) | F-06 | **Phase 1 done** — plan, gates, manifest design and corpus verification; representative corpus, human annotation and provider terms pending ([quality reports](../quality/F06-implementation-report.md)) |
+| [P1-006 AI quality validation](P1-006-ai-quality-validation.md) (audit record **`tasks/P1-006-validacion-ia.md`**, not in this repository) | F-06 | **Phase 1 done** — plan, gates, manifest design and corpus verification; representative corpus, human annotation and provider terms pending ([quality reports](../quality/F06-implementation-report.md)) |
 | [P1-007 backup and restore](P1-007-backup-restore.md) | F-07 | implemented for the database; frequency, retention and RTO open |
 | [P1-008 tenant isolation](P1-008-tenant-isolation-verification.md) | F-08 | implemented; policy finding F-08-1 open |
 | [P1-009 observability](P1-009-observability.md) | F-09 | implemented; SLO values open |
@@ -167,4 +169,4 @@ Figures below are the snapshot recorded by each task at the time; they are not c
 | T15 | [task-15](task-15-ci.md) | CI gate: four jobs (Release build with warnings as errors + 64 unit/154 integration tests, 19 migrations applied to PostgreSQL 17 and verified by query, web typecheck/59 tests/production build with bundle scan, secret scan); ~5.1 min; vitest per-test timeout raised to 20 s after CI exposed the flake |
 | T16 | [task-16](task-16-legacy-removal.md) | Legacy removal: 1,869 tracked files (PHP tree + 48.9 MB dump) removed from the tree because they carried 4 credential sets and personal data; analysis retained in `docs/legacy`/`docs/database`; `tools/scan-secrets.ps1` returns CLEAN; the legacy material was then purged from every ref (filter-repo, force-push); constitution Art. IX.1 amended (v1.3.1); the MySQL infrastructure was decommissioned, so rotation is not applicable |
 | T18 | [task-18](task-18-deployment.md) | Staging on a DigitalOcean droplet + Supabase (session pooler, Auth, private Storage bucket): Docker images, compose, nginx, deploy workflow with migration and rollback; verified sign-in, upload + extraction (27 KB PDF, 470 chars), cross-tenant 404, firewall 22/80 only, reboot recovery, no secret in the bundle. $12/month. HTTP only (no IP certificates) |
-| T19 | [task-19](task-19-production-readiness.md) | Operations, slice D (2026-11-29): `main` `aab93bc` deployed (run 46253191424, worker-disabled guard and public readiness green); release smoke gate green (run 46253394022) — nine flows plus an independent post-run check: `left_rows=0` across the 14 tables the teardown clears, 0 storage objects left under the tenant prefix, tenant/account/role kept for reuse, public portal `total=0` with no `SMOKE` scope. AC5 met: 0 matches for 8 secret patterns and for the exact value of 4 configured secrets in 1,284 lines of `api`/`worker`/`caddy` logs, 0 in the deploy and gate logs (GitHub masked 17 + 32 values) |
+| T19 | [task-19](task-19-production-readiness.md) | Operations, closed 2026-11-29 with all six acceptance criteria evidenced: runbook and a timed local restore drill (35.74 s, policy signed: daily, 30 + 12 monthly, 1-hour RTO target); monitoring with a probe per failure scenario; the release gate green on the deployed build (21 of 24 runs, four of them on the current line) leaving the tenant empty and the worker off; ops probe green on schedule 30 times; AC5 closed with 1,284 lines of real `api`/`worker`/`caddy` logs and 0 secret matches; rotation schedule ratified. Two defects were found and fixed on the way: the claim/delete race (#149) and the gate's own teardown treating an already-deleted Storage object as a failure (#164). Left undone is carried forward in the record |
