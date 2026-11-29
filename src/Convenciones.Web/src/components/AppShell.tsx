@@ -8,6 +8,7 @@ import IconButton from '@mui/material/IconButton';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Toolbar from '@mui/material/Toolbar';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
@@ -19,8 +20,26 @@ import { useSession } from '../features/auth/SessionProvider';
 import { useCapabilities } from '../features/auth/useCapabilities';
 import { useServices } from '../services';
 import { shortId } from '../lib/format';
-import { NAV_GROUPS } from '../lib/navigation';
+import { NAV_GROUPS, PORTAL_ENTRY, navHelpId } from '../lib/navigation';
 import { LoadingScreen } from './LoadingScreen';
+
+/**
+ * Text that is available to a screen reader but not drawn on the screen.
+ *
+ * The menu entries carry their description this way instead of relying on the tooltip being open: a
+ * keyboard or screen-reader user gets the sentence on focus, without hovering anything (#136).
+ */
+const visuallyHidden = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+} as const;
 
 /**
  * The application shell shared by every authenticated screen.
@@ -120,17 +139,24 @@ export function AppShell({ children }: { children: ReactNode }) {
                   sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}
                 >
                   {group.items.map((item) => (
-                    <Button
-                      key={item.to}
-                      component={RouterLink}
-                      to={item.to}
-                      color="inherit"
-                      size="small"
-                      aria-current={location.pathname.startsWith(item.to) ? 'page' : undefined}
-                      sx={{ textTransform: 'none', opacity: location.pathname.startsWith(item.to) ? 1 : 0.8 }}
-                    >
-                      {item.label}
-                    </Button>
+                    <Fragment key={item.to}>
+                      <Tooltip title={item.menuHelp} describeChild arrow disableInteractive>
+                        <Button
+                          component={RouterLink}
+                          to={item.to}
+                          color="inherit"
+                          size="small"
+                          aria-current={location.pathname.startsWith(item.to) ? 'page' : undefined}
+                          aria-describedby={navHelpId(item.to)}
+                          sx={{ textTransform: 'none', opacity: location.pathname.startsWith(item.to) ? 1 : 0.8 }}
+                        >
+                          {item.label}
+                        </Button>
+                      </Tooltip>
+                      <Box component="span" id={navHelpId(item.to)} sx={visuallyHidden}>
+                        {item.menuHelp}
+                      </Box>
+                    </Fragment>
                   ))}
                 </Box>
               </Fragment>
@@ -140,15 +166,21 @@ export function AppShell({ children }: { children: ReactNode }) {
               flexItem
               sx={{ borderColor: 'rgba(255,255,255,0.25)', mx: 0.5, my: 1 }}
             />
-            <Button
-              component={RouterLink}
-              to="/portal"
-              color="inherit"
-              size="small"
-              sx={{ textTransform: 'none', opacity: 0.8 }}
-            >
-              Portal público
-            </Button>
+            <Tooltip title={PORTAL_ENTRY.menuHelp} describeChild arrow disableInteractive>
+              <Button
+                component={RouterLink}
+                to={PORTAL_ENTRY.to}
+                color="inherit"
+                size="small"
+                aria-describedby={navHelpId(PORTAL_ENTRY.to)}
+                sx={{ textTransform: 'none', opacity: 0.8 }}
+              >
+                {PORTAL_ENTRY.label}
+              </Button>
+            </Tooltip>
+            <Box component="span" id={navHelpId(PORTAL_ENTRY.to)} sx={visuallyHidden}>
+              {PORTAL_ENTRY.menuHelp}
+            </Box>
           </Box>
 
           <Box sx={{ flexGrow: 1 }} />
