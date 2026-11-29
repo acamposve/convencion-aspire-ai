@@ -71,7 +71,7 @@ jobs:
       ALLOWED_RUN_ID: ${{ github.event.inputs.allowed_run_id }}
       ALLOWED_COMPANY_ID: ${{ github.event.inputs.allowed_company_id }}
       AUTHORIZED_COMPANY_ID: ${{ vars.STAGING_AUTHORIZED_COMPANY_ID }}
-      STATE_DIR: /opt/convenciones/.staging-ai
+      STATE_DIR: /opt/convenciones/.staging-ai/exercise
 
     steps:
       - uses: actions/checkout@v5

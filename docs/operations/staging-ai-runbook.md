@@ -293,7 +293,9 @@ which closed #133.
   `document_text`, `document_object_deletion`, `agreement_clause`, `agreement`, `document`,
   `processing_usage`, `user_role`, `user_profile`.
 - Both `app.company` rows, which cascades `platform.company_quota`.
-- The state directory `/opt/convenciones/.staging-ai` on the droplet.
+- The exercise's own state directory `/opt/convenciones/.staging-ai/exercise` on the droplet. The release
+  gate keeps its state in `.staging-ai/smoke` and the worker kill switch and watchdog keep their files in
+  `.staging-ai` itself, so this `rm -rf` only removes the exercise's state.
 
 Counts read back after that run, for the two exercise companies: companies 0, documents 0, runs 0, attempts
 0, extracted clauses 0, document text 0, quotas 0. The two prefixes those companies had in the `documents`

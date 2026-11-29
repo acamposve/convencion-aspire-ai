@@ -3,7 +3,12 @@
 # GitHub staging environment; this file never prints them.
 set -euo pipefail
 
-STATE_DIR="${STATE_DIR:-/opt/convenciones/.staging-ai}"
+# Each mechanism keeps its state in its own directory: the exercise writes `.staging-ai/exercise` and the
+# release gate writes `.staging-ai/smoke` (see smoke.sh). Sharing one directory meant an exercise teardown
+# deleted the gate's state with `rm -rf`, so the next gate run provisioned a new company and a new Auth
+# account and the empty ones accumulated. The worker scripts keep using `.staging-ai` itself: that is
+# shared machinery (kill switch, watchdog), not per-mechanism state.
+STATE_DIR="${STATE_DIR:-/opt/convenciones/.staging-ai/exercise}"
 STATE_FILE="${STATE_FILE:-$STATE_DIR/state.env}"
 SSH_TARGET="${SSH_TARGET:?SSH_TARGET is required}"
 
