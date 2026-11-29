@@ -277,3 +277,77 @@ Abort the exercise and disable the worker immediately if:
 - the document is not synthetic/authorized.
 
 After the exercise the worker **must** remain `Worker__Enabled=false`.
+
+## 12. What the teardown removes, and what survives on purpose
+
+Run it as `stage=teardown` + `confirm=teardown` (workflow **Staging AI exercise**). Verified on staging on
+2026-11-29 (run [46258349088](https://github.com/acamposve/convencion-aspire-ai/actions/runs/46258349088)),
+which closed #133.
+
+### Removed
+
+- Every storage object of both exercise companies, through the storage API, counted against the document
+  count.
+- In one transaction: `ai_usage_record`, `ai_budget`, `ai_budget_shadow`, `ai_budget_reservation`,
+  `ai_budget_audit`, `clause_classification`, `extracted_clause`, `processing_attempt`, `processing_run`,
+  `document_text`, `document_object_deletion`, `agreement_clause`, `agreement`, `document`,
+  `processing_usage`, `user_role`, `user_profile`.
+- Both `app.company` rows, which cascades `platform.company_quota`.
+- The state directory `/opt/convenciones/.staging-ai` on the droplet.
+
+Counts read back after that run, for the two exercise companies: companies 0, documents 0, runs 0, attempts
+0, extracted clauses 0, document text 0, quotas 0. The two prefixes those companies had in the `documents`
+bucket are gone and only `Empresa Demo`'s remains. `Empresa Demo`'s four documents were not touched, which is
+correct: this stage only knows the companies in its own state file, and classifying that tenant is #140.
+
+### Survives on purpose
+
+| What | State after the run | Why it stays |
+|---|---|---|
+| `platform.user_account` for the two exercise users | 2 rows | deleting them fires `audit_entry.actor_id ON DELETE SET NULL`, an `UPDATE` the append-only trigger rejects; `psql_run` uses `ON_ERROR_STOP=1`, so the whole block would abort (#133) |
+| `auth.users` for the same users | 2 rows | the admin delete is attempted and fails for the same reason; the script swallows it on purpose |
+| `platform.audit_entry` | 145 rows still name those users; total 222, unchanged by the run | the table is append-only, by design and by constitution |
+
+Practical consequence: the identities of an old exercise cannot be reused. `provision` creates new companies
+and new users, and the old accounts remain as history that nothing in the application links to the new
+tenants.
+
+### What those 22 documents were
+
+Before this run the two exercise tenants held 22 documents (A 21, B 1). Fifteen were byte-for-byte identical
+to files tracked in this repository:
+
+| File | SHA-256 (first 12) | Bytes | Rows on staging |
+|---|---|---|---|
+| `tests/fixtures/synthetic-contract.pdf` | `4b3d6e1943db` | 1,002 | 6 in tenant A, 1 in tenant B |
+| `docs/quality/corpus/pdf/synthetic-d01-labour-construction.pdf` | `7ca47db1fb9f` | 63,656 | 1 |
+| `docs/quality/corpus/pdf/synthetic-d02-commercial-supply.pdf` | `2b68906bb638` | 63,568 | 1 |
+| `docs/quality/corpus/pdf/synthetic-d03-nda.pdf` | `cae16de69872` | 58,252 | 1 |
+| `docs/quality/corpus/pdf/synthetic-d04-service-sla.pdf` | `27f9e9875f9a` | 61,273 | 2 (`synthetic-d04-service-sla.pdf` and `d04-v2.pdf`, the same bytes twice) |
+| `docs/quality/corpus/pdf/synthetic-d05-ip-licence.pdf` | `dd1048b0e8ab` | 62,789 | 1 |
+| `docs/quality/corpus/pdf/synthetic-d06-irregular-formatting.pdf` | `60a6317918c8` | 61,294 | 1 |
+| `docs/quality/corpus/pdf/synthetic-d07-unclassifiable.pdf` | `10960d5294b9` | 60,150 | 1 |
+
+The remaining seven, uploaded on 2026-11-15 at 15:22, were an earlier revision of the same synthetic corpus
+(`synthetic-d01…d07`; 62,654 / 62,567 / 57,487 / 60,520 / 62,008 / 60,725 / 59,570 bytes) with no counterpart
+in the repository. They are synthetic by name and provenance, but not provable by hash, and the
+[triage rule](staging-document-triage.md) keeps only what is provably synthetic or officially public — so
+they were purged with the rest. Nothing referenced anywhere was lost: the corpus that matters is the one in
+`docs/quality/corpus/pdf/`.
+
+### Verifying afterwards
+
+```sql
+-- Only the tenants that are meant to be there
+select c.name, count(d.id) as documents
+from app.company c left join platform.document d on d.company_id = c.id
+group by c.name order by c.name;
+
+-- What survives by design
+select (select count(*) from platform.user_account) as accounts,
+       (select count(*) from platform.audit_entry)  as audit_rows;
+```
+
+A published agreement from a stale exercise would still be visible in the public portal, which is why the
+exercise never publishes anything (#47 owns that flow).
+
