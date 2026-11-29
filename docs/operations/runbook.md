@@ -162,7 +162,7 @@ killed worker inside a legitimate window leaves claimable work, not orphans
 | See | No direct provider probe exists ([P1-009 §5](p1-009-observability.md#5-failure-scenarios)); the symptom is runs failing with `provider_timeout`/`429`/`5xx` codes, attempts accumulating, `queue` degrading, and spend flat |
 | 1 | Classify by error: `provider_timeout` (latency/quota), `429` (rate limit), `401/403` (key or deployment), `5xx` (provider fault). The `error_code` on `platform.processing_attempt` is the primary evidence |
 | 2 | Check the Azure portal: resource health, the deployment name in `AzureAi__Deployment`, quota/TPM for the deployment, and the Document Intelligence resource status |
-| 3 | For `401/403`: the key may have been rotated or disabled — see [§7](#7-credential-rotation-schedule-proposed) before changing anything, and never print the key |
+| 3 | For `401/403`: the key may have been rotated or disabled — see [§7](#7-credential-rotation-schedule) before changing anything, and never print the key |
 | 4 | Contain cost and retries: keep the worker inside its window or disable it (§6). Redispatched attempts are bounded by attempt fencing, but each attempt costs money |
 | 5 | Recovery: when the provider is healthy, let the queue drain (§3.3) or re-enable the worker through the bounded path |
 | Verify | a new run completes; `estimated_cost_usd` rows appear for the company; no new `provider_*` codes |
@@ -245,11 +245,14 @@ disable script at the deadline ([worker-temporary-activation.md](worker-temporar
 Never enable the worker by editing `.env` on the droplet: the only intended path is
 `worker-enable.sh`, which requires the authorized company id and one document or run id.
 
-## 7. Credential rotation schedule (proposed)
+## 7. Credential rotation schedule
 
-**Status: proposed, pending owner sign-off.** Nothing below has been executed; no rotation has been
-rehearsed, and the repository records no rotation dates. The intervals are a baseline for the owner to
-accept, shorten or replace; provider policy wins where it is stricter.
+**Status: ratified by the Product Owner on 2026-11-29.** The intervals, the order and the verification
+column below are the agreed baseline: **90 days and on any personnel change**, new credential before old,
+and a rotation counts as complete only when its verification column passed. Rotations and their evidence are
+recorded in a private operations log outside this repository (rule 2 below). Nothing below has been executed
+yet: this decision schedules the rotations, it does not perform them, and provider policy wins where it is
+stricter.
 
 | # | Credential | Where it lives | Used by | Proposed interval | Rotation outline | Verification after rotation | Blast radius if leaked |
 |---|---|---|---|---|---|---|---|
