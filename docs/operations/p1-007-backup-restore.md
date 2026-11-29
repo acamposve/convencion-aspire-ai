@@ -172,11 +172,22 @@ synthetic dataset, and the production-target measurement is still open (§10).
 
 ## 10. Open decisions
 
-Decided by the owner on 2026-11-29 ([owner sign-offs §3](owner-signoffs.md#3-already-decided-for-context)):
-backup **daily**, retention **30 daily + 12 monthly**, RTO target to rehearse **1 hour**, managed PITR **not
-adopted now**. That decision schedules the policy; it does not create a scheduler — no automatic copy runs
-today. Phase 1 of the implementation, with the five decisions that must be taken before the schedule is
-switched on, is proposed in [daily-backup-job.md](../proposals/daily-backup-job.md).
+Decided by the owner on 2026-11-29 ([owner sign-offs §3](owner-signoffs.md#3-already-decided-for-context)),
+and re-sequenced the same day:
+
+- **Target policy, unchanged:** **30 daily copies + 12 monthly** to an external S3-compatible bucket,
+  `age`-encrypted before upload, **RTO target 1 hour**, **RPO up to 24 h**, no PITR — revisited only if an SLA
+  demands a shorter RPO, and PITR would still not cover Storage.
+- **Trigger for automating it:** the **first real contract with client data in production**. The daily
+  schedule and Phases 2–5 of [daily-backup-job.md](../proposals/daily-backup-job.md) start then, not before.
+- **Interim cover until that day:** Supabase's **native daily backups**, which need the project on the **Pro
+  plan** (confirm in the dashboard before go-live; Free has none) and which keep 7 days, are not downloadable
+  and exclude Storage objects; plus a **monthly encrypted export** to the external bucket, by
+  `workflow_dispatch` or by hand, with the Phase 1 pipeline that CI already proves.
+
+Why native alone is not the answer, recorded once: 7 days on Pro against the 30 + 12 the policy asks for, no
+off-provider copy because the physical backups cannot be downloaded, deletion of the project deletes its
+backups, and no plan backs up the Storage objects.
 
 Still open:
 
