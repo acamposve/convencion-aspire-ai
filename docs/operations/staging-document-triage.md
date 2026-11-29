@@ -1,7 +1,7 @@
 # Staging document triage — keep or purge (#140)
 
-**Status:** rule ready, inventory pending. **No database was read or modified to write this page**: the
-rules apply as soon as the inventory in §2 arrives.
+**Status:** rule applied on staging on 2026-11-29 — the inventory was read (§2.1), two documents were
+purged (§2.2) and two were kept with their justification recorded (§2.3).
 
 This page turns the acceptance criterion of
 [#140](https://github.com/acamposve/convencion-aspire-ai/issues/140) — "no client contract and no personal
@@ -50,6 +50,46 @@ order by d.uploaded_at;
 
 Every returned row is classified with the table in §1. The deciding columns are not the file name — a file
 can be named like a fixture and not be one — but `checksum_sha256` and `company`.
+
+### 2.1 Inventory read on 2026-11-29
+
+`Empresa Demo` was the only tenant with documents left (the exercise tenants were purged with #133 and the
+release gate's tenant is empty between runs). Four rows, all uploaded by the developing account
+`alexcamposve@gmail.com`, none by the client:
+
+| File | Bytes | Text chars | Clauses | Uploaded | Content signal (no text quoted) | Rule | Action |
+|---|---|---|---|---|---|---|---|
+| `apgetpdfdatoscita_impl.pdf` | 27,020 | 470 | 0 | 2026-10-31 | a citizen's appointment receipt ("Comprobante de Reserva · Consulta de trámites") with a personal name | 1 — personal data | **Purged** |
+| `petroleo-2017-2019.pdf` | 1,623,387 | 521,645 | 0 | 2026-10-31 | a third party's collective agreement (PDVSA Petróleo, 2017-2019) | 4/5 — not a gazette, not ours | **Purged** by PO decision |
+| `convencion-colectiva-de-la-construccion-2023-GOE-6.752.pdf` | 3,288,265 | 127,906 | 0 | 2026-10-31 | Gaceta Oficial N° 6.752 Extraordinario | 4 — official public | **Kept** (see §2.3) |
+| `Reglamento Adultos Mayores Gaceta 7090 2026.pdf` | 1,587,605 | 58,253 | 0 | 2026-11-22 | Gaceta Oficial Nº 7.090 Extraordinario | 4 — official public | **Kept** (see §2.3) |
+
+### 2.2 What was purged, and how
+
+Both objects were deleted through the storage service API and their rows in one transaction: the document
+row, its `document_text`, `extracted_clause`, `clause_classification` and, had they existed, its runs and
+attempts. This is level 2 (§3) applied to two specific documents rather than to a whole tenant, because
+level 1 leaves the extracted text of a personal-data document in the database — invisible through the API,
+but still stored, which is not what "purge" means for row 1.
+
+Verified afterwards: `platform.document` and `platform.document_text` hold no row for either id; the bucket
+no longer has either object; `Empresa Demo` keeps its other two documents; companies, accounts and the 269
+`platform.audit_entry` rows were untouched.
+
+Honest limit: the purge ran as SQL against the database, so it wrote **no** `audit_entry` rows — the record
+of who purged what is this page, not the audit trail. A purge driven from the API would leave one.
+
+### 2.3 How the kept rows are justified
+
+Both are official gazettes (rule 4) and they are the material the demo uses to show a statute/article
+comparison, so they stay while the client session needs them:
+
+| File | SHA-256 (first 12) | Storage path (prefix) |
+|---|---|---|
+| `convencion-colectiva-de-la-construccion-2023-GOE-6.752.pdf` | `15c8ea3a9381` | `5c47b610badc46f4b4077e5f25d8df59/2026/10/607116bdb378456096659c121c5e0f85.pdf` |
+| `Reglamento Adultos Mayores Gaceta 7090 2026.pdf` | `418ed5fcb670` | `5c47b610badc46f4b4077e5f25d8df59/2026/11/829ee1bb191a4f1da53c8d81edd8467d.pdf` |
+
+When the demo no longer needs them they are purged under the same rule; nothing else in this page changes.
 
 ## 3. What "purge" means (two levels, not equivalent)
 
