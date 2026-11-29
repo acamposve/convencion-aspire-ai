@@ -17,7 +17,9 @@
 #     user with audit rows cannot be deleted (verified 2026-11-22). The gate cleans content instead.
 set -euo pipefail
 
-STATE_DIR="${STATE_DIR:-/opt/convenciones/.staging-ai}"
+# The gate owns `.staging-ai/smoke`; the exercise owns `.staging-ai/exercise` (lib.sh). Keeping them apart
+# is what stops an exercise teardown's `rm -rf` from throwing away the tenant this gate reuses.
+STATE_DIR="${STATE_DIR:-/opt/convenciones/.staging-ai/smoke}"
 STATE_FILE="${STATE_FILE:-$STATE_DIR/smoke.env}"
 SMOKE_COMPANY_NAME="${SMOKE_COMPANY_NAME:-Smoke release gate}"
 export STATE_DIR STATE_FILE

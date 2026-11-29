@@ -71,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$SSH_TARGET" \
-            "if [ -f /opt/convenciones/.staging-ai/state.env ]; then grep -E '^(COMPANY|USER|EMAIL|DOC|RUN)_' /opt/convenciones/.staging-ai/state.env; else echo 'no exercise state'; fi"
+            "if [ -f /opt/convenciones/.staging-ai/exercise/state.env ]; then grep -E '^(COMPANY|USER|EMAIL|DOC|RUN)_' /opt/convenciones/.staging-ai/exercise/state.env; else echo 'no exercise state'; fi"
       - name: Verify HTTPS, redirect, worker and connectivity
         env:
           SSH_TARGET: ${{ vars.SSH_USER }}@${{ vars.SSH_HOST }}
