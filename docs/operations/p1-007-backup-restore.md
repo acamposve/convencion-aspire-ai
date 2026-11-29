@@ -172,9 +172,15 @@ synthetic dataset, and the production-target measurement is still open (§10).
 
 ## 10. Open decisions
 
-- Backup frequency, retention and off-site location (product/operations).
-- Whether managed PITR is available on the chosen plan and what it costs.
-- Whether document storage backup is operator-run or automated.
+Decided by the owner on 2026-11-29 ([owner sign-offs §3](owner-signoffs.md#3-already-decided-for-context)):
+backup **daily**, retention **30 daily + 12 monthly**, RTO target to rehearse **1 hour**, managed PITR **not
+adopted now**. That decision schedules the policy; it does not create a scheduler — no automatic copy runs
+today.
+
+Still open:
+
+- Off-site location and whether document storage backup is operator-run or automated **has not been decided**.
+- Whether managed PITR is available on the chosen plan and what it costs, if it is revisited.
 - Measured RTO for the production data size, to be established by a drill. **Partly answered:** a local
   drill on 2026-11-22 measured the full lifecycle on a production-shaped set (35.74 s; see
   [restore-drill.md](restore-drill.md)), and the queue/worker first response that uses the restore path is
