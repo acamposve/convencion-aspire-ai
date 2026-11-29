@@ -181,4 +181,4 @@ synthetic dataset, and the production-target measurement is still open (§10).
   in [runbook.md](runbook.md). Still open: the RTO measured against Supabase itself, which slice A did not
   and could not exercise.
 - The rotation schedule for the database, storage, SSH and Azure credentials is proposed in
-  [runbook.md §7](runbook.md#7-credential-rotation-schedule-proposed) and awaits the owner.
+  [runbook.md §7](runbook.md#7-credential-rotation-schedule) and awaits the owner.
