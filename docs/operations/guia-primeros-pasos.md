@@ -7,6 +7,14 @@ staging (`https://138-197-15-40.sslip.io`).
 procesamiento desactivado** y con **datos de demostración**. No es producción y no admite contratos
 reales (ver «Antes de empezar»).
 
+> **Estado de esta guía.** Explica los cuatro pasos y el recorrido de apoyo, pero todavía **no tiene
+> capturas de pantalla** y **no la ha validado una persona distinta de quien la escribió**. Las capturas y
+> la validación se hacen en la sesión de prueba y con material permitido únicamente (ver la sección
+> siguiente): las dos gacetas públicas que quedan en el entorno o un contrato sintético. Los documentos de
+> demostración que se purgaron en
+> [#140](https://github.com/acamposve/convencion-aspire-ai/issues/140) ya no están y no deben aparecer en
+> ninguna captura.
+
 ---
 
 ## Antes de empezar: qué se puede subir
@@ -21,6 +29,11 @@ reales (ver «Antes de empezar»).
 
 Tu cuenta será una cuenta **administradora de tu empresa**: puedes cargar y borrar contratos, crear
 convenciones y comparar. No tienes acceso al código ni a la configuración del servidor.
+
+**Cada sección del menú se explica sola.** Al pasar el cursor —o al llegar con el tabulador— sobre
+Documentos, Convenciones, Comparación, Bitácora, Biblioteca legal, Noticias, Usuarios, Roles, Auditoría o
+Portal público, aparece una frase con lo que hace esa sección. La redacción es un borrador nuestro: si
+alguna no dice lo que tú dirías, dímelo y la corrijo.
 
 ---
 
@@ -101,8 +114,12 @@ La comparación trabaja sobre **convenciones publicadas**, no directamente sobre
 | Subir un contrato y compararlo directamente | No existe todavía la promoción de cláusulas extraídas a una convención comparable | Crear la convención y sus cláusulas en el editor (paso 4) |
 | Que la IA procese solo tras subir | El worker está apagado en staging | Se activa en una ventana controlada, o se prueba con una convención ya autorada |
 
-Estas dos primeras están en el rediseño pendiente
-([#138](https://github.com/acamposve/convencion-aspire-ai/issues/138), #139).
+**Ninguna de las dos primeras es un pendiente del rediseño.** El rediseño de la comparación
+([#138a/#138b](https://github.com/acamposve/convencion-aspire-ai/issues/138), PRs #150–#152) y el renombrado
+al vocabulario del cliente ([#139](https://github.com/acamposve/convencion-aspire-ai/issues/139), PR #148)
+se cerraron el 2026-11-28. Lo que falta es otra cosa: el **alta de leyes desde la interfaz**, que hoy hace
+soporte porque la API solo expone la creación de artículos, y la **promoción de cláusulas extraídas a una
+convención comparable**, que es trabajo de producto todavía sin planificar.
 
 ## Si algo no cuadra
 
