@@ -16,11 +16,26 @@ before the system may be treated as releasable. None can be satisfied by code th
 | 4 | **P1-009 SLO thresholds** | Set the queue-age and worker-heartbeat thresholds, the latency percentile, and who receives the alert | [P1-009 record](../tasks/P1-009-observability.md) · [observability runbook](p1-009-observability.md) | Alerting; any availability claim |
 | 5 | **#47 staging drill** | Authorise the two-tenant staging exercise and the kill-switch drill | [staging AI runbook](staging-ai-runbook.md) · [isolation matrix](../security/p1-008-tenant-isolation-matrix.md) · issue #47 | Closing the live evidence for real contracts |
 
-**Item 3 (P1-007 backup policy) — decided 2026-11-29:** route (a). T19 AC1 closes on the measured local
-baseline (35.74 s, [restore drill](restore-drill.md)); a drill against a Supabase target stays a condition for
-any release note that quotes a recovery time. Retention recorded with it: **daily backup, 30 daily copies +
-12 monthly**, RTO target to rehearse **1 hour**, managed PITR not adopted now. No route used staging data, and
-no automatic backup runs yet — the daily job is the implementation step that follows.
+**Item 3 (P1-007 backup policy) — decided 2026-11-29, re-sequenced the same day (option 3).** The target
+policy stands exactly as signed: **30 daily copies + 12 monthly**, external S3-compatible destination, `age`
+encryption before the artifact leaves the runner, **RTO target 1 hour**, **RPO up to 24 h** and no PITR
+(revisited only if an SLA demands a shorter RPO). T19 AC1 closes on the measured local baseline (35.74 s,
+[restore drill](restore-drill.md)), and a drill against a Supabase target remains a condition for any release
+note that quotes a recovery time.
+
+What changed is **when** it is automated. The trigger for turning the daily schedule on and building Phases
+2–5 is **the first real contract with client data in production** — not a date, and not the mere existence of
+the workflow. Until that day the interim cover is:
+
+- **Supabase native daily backups.** They require the project to be on the **Pro plan**, which must be
+  confirmed in the dashboard **before go-live**: on Free there are none. On Pro they keep **7 days**, they are
+  physical and **not downloadable**, they are deleted with the project, and they **do not include Storage
+  objects**. That is why they are interim cover and not the policy.
+- **A monthly encrypted export** to the external bucket, run by `workflow_dispatch` or by hand with the
+  Phase 1 pipeline already proven in CI.
+
+Recorded so it is not re-litigated: native alone cannot satisfy 30 + 12 monthly or an off-provider copy, and
+it leaves the document objects — the asset that matters — unprotected in every plan.
 
 ## 2. Policy decisions
 
@@ -40,7 +55,7 @@ no automatic backup runs yet — the daily job is the implementation step that f
 | Supabase | provisioned — Auth, PostgreSQL (session pooler) and a private Storage bucket |
 | Legacy credentials | infrastructure decommissioned; rotation not applicable |
 | **Credential rotation schedule** (item 8, decided 2026-11-29) | The [runbook §7](runbook.md#7-credential-rotation-schedule) baseline is ratified as proposed: **90 days and on any personnel change**, new credential before old, and a rotation is complete only when its verification column passed. Rotations and their evidence are recorded in a private operations log **outside this repository**. **Nothing has been rotated** — the decision schedules the rotations, it does not perform them |
-| **Backup policy** (item 3, decided 2026-11-29) | Route (a): T19 AC1 closes on the measured local baseline, and a drill against a Supabase target is a condition for any release note that quotes a recovery time. **Daily backup, 30 daily + 12 monthly copies, 1-hour RTO target**; managed PITR not adopted now. **No automatic backup runs yet** — the daily job is the implementation step that follows, and the storage-backup policy is still open |
+| **Backup policy** (item 3, decided 2026-11-29, **re-sequenced** same day) | Target unchanged: **30 daily + 12 monthly**, external S3-compatible destination, `age`-encrypted, **RTO 1 h target**, **RPO up to 24 h**, no PITR. The daily schedule and Phases 2–5 start at **the first real contract with client data in production**. Until then: Supabase native daily (**Pro plan required — confirm before go-live**; 7 days, no Storage, not downloadable) plus a **monthly encrypted export** to the bucket by dispatch or by hand with the Phase 1 pipeline |
 
 ## 4. Recording a decision
 

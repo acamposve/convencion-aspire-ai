@@ -2,11 +2,16 @@
 
 **Status:** measured on 2026-11-22, one run, on a disposable local PostgreSQL 17 container. The numbers
 below are an **environment-specific baseline** for this workstation, not a production RTO and not a
-commitment of any kind. **Decided by the owner on 2026-11-29:** T19 AC1 closes on this measured baseline,
-retention is **30 daily copies + 12 monthly** over a **daily** backup, the RTO to rehearse is **1 hour**, and
-the drill against a Supabase target is a condition for any release note that quotes a recovery time
-([owner sign-offs §3](owner-signoffs.md#3-already-decided-for-context)). No automatic backup runs yet: the
-daily job is the implementation step that follows.
+commitment of any kind. **Decided by the owner on 2026-11-29 and re-sequenced the same day:** T19 AC1 closes
+on this measured baseline, the target policy stays **30 daily copies + 12 monthly** over a **daily** backup to
+an external `age`-encrypted destination, with an **RTO target of 1 hour** and **RPO up to 24 h** (no PITR),
+and a drill against a Supabase target remains a condition for any release note that quotes a recovery time
+([owner sign-offs §3](owner-signoffs.md#3-already-decided-for-context)).
+
+The daily schedule and Phases 2–5 of the backup job start at **the first real contract with client data in
+production**. Until then: Supabase native daily backups (needs the **Pro plan** — confirm before go-live;
+7 days, no Storage, not downloadable) plus a **monthly encrypted export** to the bucket by dispatch or by hand
+with the Phase 1 pipeline CI already proves.
 
 This drill exists because T19's first acceptance criterion is that "a restore is rehearsed and timed, with
 the measured duration recorded", and because [P1-007 §7](p1-007-backup-restore.md)

@@ -5,10 +5,19 @@ implements Phase 1 (`.github/workflows/backup.yml`) ships **disabled by default*
 the repository variable `BACKUP_ENABLED` is `'true'`, and its real-run job re-checks the target host before
 reading anything.
 
+**Re-sequenced on 2026-11-29 (option 3): the policy does not change, the calendar does.** The daily schedule
+and Phases 2–5 start at **the first real contract with client data in production**, not before — there is no
+production to protect yet, and building the scheduler, the alerting and the key custody ahead of the data is
+work against nothing. Until that day the cover is Supabase's **native daily backups** (which need the project
+on the **Pro plan** — confirm in the dashboard before go-live, because Free has none — and which keep 7 days,
+are not downloadable and exclude Storage) plus a **monthly encrypted export** to the external bucket, by
+`workflow_dispatch` or by hand, with the Phase 1 pipeline that CI already proves.
+
 This page is the decision gate for
 [P1-007 §10](../operations/p1-007-backup-restore.md#10-open-decisions) and for the policy ratified on
 2026-11-29 ([owner sign-offs §3](../operations/owner-signoffs.md#3-already-decided-for-context)): **daily,
-30 daily copies + 12 monthly, RTO target 1 hour, no managed PITR**.
+30 daily copies + 12 monthly, external `age`-encrypted destination, RTO target 1 hour, RPO up to 24 h, no
+managed PITR**.
 
 ---
 
@@ -17,9 +26,10 @@ This page is the decision gate for
 | | |
 |---|---|
 | **Phase 1 backs up the database only** | `create` + `verify` of the 46 `app`/`platform` tables through [`Convenciones.Backup`](../../src/Convenciones.Backup), then compression, encryption and upload. **Storage is not downloaded, packaged or copied** — that is Phase 4 and it is not decided |
-| **RPO: up to 24 hours** | One dump a day, no PITR. A failure at 02:00 loses up to a day of writes. This is the direct consequence of the ratified policy, and it must be visible wherever the backup is described |
+| **RPO: up to 24 hours** | One dump a day, no PITR. A failure at 02:00 loses up to a day of writes. This is the direct consequence of the ratified policy, and it must be visible wherever the backup is described. Revisited only if an SLA demands a shorter RPO — and PITR would still not cover Storage |
 | **RTO: 1 hour, as a target** | The measured local lifecycle is 35.74 s on a 221,549-row, 230 MiB set ([restore drill](../operations/restore-drill.md)). That is a baseline, not a production figure: the target stays unproven until a drill runs against the real destination |
 | **Never staging** | The job refuses any dataset that is not the explicitly configured production host, and refuses the staging project by name. Staging holds synthetic data and two public gazettes and is not backed up, ever |
+| **Trigger, not a date** | Phases 2–5 begin at the **first real contract with client data in production**. An interim monthly export plus Supabase's native daily cover the gap until then |
 
 ## 2. Why a scheduled GitHub Actions workflow, and not a cron on the droplet
 
@@ -99,23 +109,31 @@ hashes — so the pipeline can be demonstrated without a bucket and without touc
 
 ## 7. Decisions the Product Owner must take before the schedule is turned on
 
+These are **not** needed to keep Phase 1 as it is, and none of them blocks work today: the trigger for the
+schedule is the first real contract in production, and these are what that day requires.
+
 | # | Decision | Why it blocks |
 |---|---|---|
-| 1 | **External S3-compatible provider and monthly budget** (Backblaze B2, Cloudflare R2, S3…) | There is nowhere to upload. Cost scales with retention × set size, and the set grows with real documents |
+| 1 | **External S3-compatible provider and monthly budget** (Backblaze B2, Cloudflare R2, S3…) | There is nowhere to upload. The database side costs cents at pilot volume (R2 $0.015/GB-month, B2 $6.95/TB-month, both with free egress); the expensive part would be full daily copies of Storage, which is why Phase 4 must be incremental |
 | 2 | **Custody of the `age` private identity** (which password manager, who else holds a copy, where the printed copy lives) | Without it the backups are unreadable; with it in CI the encryption protects nothing |
 | 3 | **Confirmation that the production database role can set `session_replication_role`** | The dump does not need it, the **restore** does. It has not been checked against Supabase, and Phase 3's restore drill and any real recovery depend on it |
 | 4 | **Storage backup policy** (operator-run vs automated, incremental vs full, and its budget) | Phase 4. A daily full copy of the bucket is a cost decision before it is a technical one |
 | 5 | **Whether the job also runs against staging with synthetic data** as a smoke test of itself, in a separate bucket with two-day retention | Recommended, but it is a new surface and therefore a decision |
+| 6 | **Confirm the Supabase plan is Pro before go-live** | The interim cover is Supabase's native daily backups, and **Free has none**. This one is not an engineering task but a dashboard check that must happen before real client data lands |
 
 ## 8. Phases and effort
 
+**The trigger:** Phases 2–5 start at the first real contract with client data in production. Until then, the
+interim cover in the header applies and nothing below is built.
+
 | Phase | Content | Effort |
 |---|---|---|
-| **1 (this PR)** | Workflow skeleton disabled by default, host guard + test, self-test pipeline, this page | ~1 day |
+| **1 (done)** | Workflow skeleton disabled by default, host guard + test, self-test pipeline, this page | ~1 day |
 | 2 | Freshness probe and alert-to-issue | ~2 h |
 | 3 | Weekly restore into a disposable container, with `check` | ~half a day |
 | 4 | Storage backup: incremental sync with checksums against `platform.document.checksum_sha256` | ~1 day, after decision 4 |
 | 5 | Drill against the real destination and the first honest RTO figure | ~2 h, after decisions 1–3 |
+| — | **Interim until the trigger**: monthly encrypted export by `workflow_dispatch` or by hand, plus Supabase native daily (decision 6) | minutes per run, no new code |
 
 ## 9. Out of scope, explicitly
 
@@ -127,4 +145,10 @@ staging** · long-term archival beyond the 12 monthly copies · runner-side imag
 
 Phase 1 is not "done" when the YAML exists. It is done when the `selftest` job has run green in CI — create,
 verify, check, zstd, age, decrypt, verify — and its step summary shows the artifact size and the table and row
-counts coming out of the migration seed. The real schedule stays off until the five decisions above are taken.
+counts coming out of the migration seed. **That happened on 2026-11-29** (run 46266075179, `mode=selftest`,
+with the real job skipped because `BACKUP_ENABLED` is unset).
+
+The real schedule stays off until **the first real contract with client data in production**, and it does not
+turn on by itself on that day either: it turns on when decisions 1–3 above are taken and the interim cover is
+replaced. Until then the monthly export and Supabase's native daily backups (decision 6) are the answer, and
+this page is what stops anyone from claiming otherwise.
