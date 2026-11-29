@@ -12,13 +12,13 @@ legislation, tracking the negotiation that produced them, and publishing the res
 
 ## Current status
 
-*As of 2026-11-22.*
+*As of 2026-11-29.*
 
 | Area | State |
 |---|---|
 | MVP workflows (T1–T14) | implemented and tested: documents and processing, agreements/clauses, comparison, legal library, negotiation, publishing/portal, administration/audit, web client |
-| CI (T15) | green on `main` (`d0ada82`): Release build with warnings as errors, unit/integration/architecture tests on real PostgreSQL containers, migrations and seed on a fresh database, web typecheck/tests/build with bundle scan, secret scan |
-| Staging (T18) | live at <https://138-197-15-40.sslip.io> (Caddy terminates TLS; port 80 redirects); AI worker `Worker__Enabled=false` by default; last deploy 2026-11-14 at `97a2cac`, so later work on `main` is **not** deployed |
+| CI (T15) | green on `main` (`aab93bc`, run [46169065648](https://github.com/acamposve/convencion-aspire-ai/actions/runs/46169065648)): Release build with warnings as errors, unit/integration/architecture tests on real PostgreSQL containers, migrations and seed on a fresh database, web typecheck/tests/build with bundle scan, secret scan |
+| Staging (T18) | live at <https://138-197-15-40.sslip.io> (Caddy terminates TLS; port 80 redirects); AI worker `Worker__Enabled=false` by default; last deploy 2026-11-29 at `aab93bc` (run [46253191424](https://github.com/acamposve/convencion-aspire-ai/actions/runs/46253191424)), whose release smoke gate passed (run [46253394022](https://github.com/acamposve/convencion-aspire-ai/actions/runs/46253394022)) |
 | Production-v1 remediation (P1/P2) | implemented and merged; the AI quality gate (P1-006) is still open — see [the task index](docs/tasks/README.md#production-readiness-remediation-production-v1-audit) |
 | Production | **not approved.** No production environment, no real contract data, no signed release gate |
 | Open decisions | [pending owner sign-offs](docs/operations/owner-signoffs.md) |
@@ -97,10 +97,13 @@ Out of scope: data migration from MySQL, microservices, mobile apps, offline mod
 
 ## Prerequisites
 
-- .NET SDK **10** — `global.json` pins `10.0.401` with `rollForward: latestFeature`, so any 10.0.4xx
-  SDK satisfies it. CI installs `10.0.x` and the images build with
-  `mcr.microsoft.com/dotnet/sdk:10.0`. Do not raise the pinned major to accommodate a machine with a
-  different SDK: install SDK 10 instead, or CI and every container build will fail.
+- .NET SDK **11** — `global.json` pins `11.0.100` with `rollForward: latestFeature`, so any 11.0.1xx
+  SDK satisfies it. CI installs `11.0.x` and the images build with
+  `mcr.microsoft.com/dotnet/sdk:11.0`. The **build SDK is 11, the target framework is still `net10.0`**
+  and the runtime image is `mcr.microsoft.com/dotnet/aspnet:10.0` (`.NET 11` toolchain, `.NET 10`
+  runtime — the two are deliberately not the same major). Do not raise the target framework to
+  accommodate a machine with a different SDK: install SDK 11 instead, or CI and every container build
+  will fail.
 - Node.js **22+** and **pnpm**
 - Docker (the verified local PostgreSQL path runs a disposable `postgres:17-alpine` container)
 

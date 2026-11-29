@@ -3,8 +3,11 @@
 One Markdown file per task. Created **before** implementation, updated as it proceeds, committed in the
 same pull request as the task.
 
-**Current state (2026-11-22):** T1–T16 and T18 are implemented; T17 (Aspire) and T19 (operations) are
-still open. The production-v1 audit's remediation is merged except the AI quality gate — see
+**Current state (2026-11-29):** T1–T16 and T18 are implemented; T17 (Aspire) is still open and T19
+(operations) is **in progress** — slices A–C are written and slice D ran the release smoke gate on staging
+on 2026-11-29 (deploy `aab93bc`, run [46253191424](https://github.com/acamposve/convencion-aspire-ai/actions/runs/46253191424);
+gate run [46253394022](https://github.com/acamposve/convencion-aspire-ai/actions/runs/46253394022)), which
+closed T19 AC5 with real container logs. The production-v1 audit's remediation is merged except the AI quality gate — see
 [Production-readiness remediation](#production-readiness-remediation-production-v1-audit) below. The
 decisions that need the Product Owner are collected in
 [pending owner sign-offs](../operations/owner-signoffs.md).
@@ -67,8 +70,8 @@ deployable.
 | T15 | [CI pipeline](task-15-ci.md) | T2 | **implemented** (#30) |
 | T16 | [Legacy removal and credential disposition](task-16-legacy-removal.md) | — | **implemented** (infrastructure decommissioned; rotation N/A) |
 | T17 | [Aspire investigation](task-17-aspire-investigation.md) | — | planned |
-| T18 | [Deployment](task-18-deployment.md) | T3, T7, T15 | **implemented** — live at `https://138-197-15-40.sslip.io` (worker disabled by default; last deploy 2026-11-14 at `97a2cac`) |
-| T19 | [Operations: keep it running](task-19-production-readiness.md) | T18 | planned |
+| T18 | [Deployment](task-18-deployment.md) | T3, T7, T15 | **implemented** — live at `https://138-197-15-40.sslip.io` (worker disabled by default; last deploy 2026-11-29 at `aab93bc`) |
+| T19 | [Operations: keep it running](task-19-production-readiness.md) | T18 | **in progress** — slices A–C written; slice D verified on staging 2026-11-29: teardown leaves 0 rows in the cleaned tables, 0 storage objects under the tenant prefix, and the tenant, its account and its role grant are kept for reuse. AC5 met with real `api`/`worker`/`caddy` logs |
 
 ### Production-readiness remediation *(production-v1 audit)*
 
@@ -164,3 +167,4 @@ Figures below are the snapshot recorded by each task at the time; they are not c
 | T15 | [task-15](task-15-ci.md) | CI gate: four jobs (Release build with warnings as errors + 64 unit/154 integration tests, 19 migrations applied to PostgreSQL 17 and verified by query, web typecheck/59 tests/production build with bundle scan, secret scan); ~5.1 min; vitest per-test timeout raised to 20 s after CI exposed the flake |
 | T16 | [task-16](task-16-legacy-removal.md) | Legacy removal: 1,869 tracked files (PHP tree + 48.9 MB dump) removed from the tree because they carried 4 credential sets and personal data; analysis retained in `docs/legacy`/`docs/database`; `tools/scan-secrets.ps1` returns CLEAN; the legacy material was then purged from every ref (filter-repo, force-push); constitution Art. IX.1 amended (v1.3.1); the MySQL infrastructure was decommissioned, so rotation is not applicable |
 | T18 | [task-18](task-18-deployment.md) | Staging on a DigitalOcean droplet + Supabase (session pooler, Auth, private Storage bucket): Docker images, compose, nginx, deploy workflow with migration and rollback; verified sign-in, upload + extraction (27 KB PDF, 470 chars), cross-tenant 404, firewall 22/80 only, reboot recovery, no secret in the bundle. $12/month. HTTP only (no IP certificates) |
+| T19 | [task-19](task-19-production-readiness.md) | Operations, slice D (2026-11-29): `main` `aab93bc` deployed (run 46253191424, worker-disabled guard and public readiness green); release smoke gate green (run 46253394022) — nine flows plus an independent post-run check: `left_rows=0` across the 14 tables the teardown clears, 0 storage objects left under the tenant prefix, tenant/account/role kept for reuse, public portal `total=0` with no `SMOKE` scope. AC5 met: 0 matches for 8 secret patterns and for the exact value of 4 configured secrets in 1,284 lines of `api`/`worker`/`caddy` logs, 0 in the deploy and gate logs (GitHub masked 17 + 32 values) |
