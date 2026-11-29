@@ -320,9 +320,9 @@ When in doubt, the answer is no: ask the Product Owner before uploading, and nev
 | SLO thresholds and alert destination | every alert in §3 needs a number and a recipient | [sign-off #4](owner-signoffs.md) |
 | Queue/worker reachable by a probe | **done (slice C):** loopback port, edge `404` and the scheduled probe; see [monitoring.md](monitoring.md) | — |
 | A metrics scrape, dashboard or hosted monitor | the probe covers the HTTP signals; metrics are exported over OTLP but nothing scrapes them | Product Owner (cost decision) |
-| Backup frequency, retention, off-site, PITR verification | §5 has no schedule and no RTO commitment | [sign-off #3](owner-signoffs.md) |
-| Rotation intervals and provider plan (support tiers) | §7 is a proposal | [sign-off #3 / policy](owner-signoffs.md) |
-| Release smoke test | §3.5 verification is a manual list | **implemented (slice B):** [smoke-test.md](smoke-test.md); the first staging dispatch is still pending |
+| Backup frequency, retention, off-site, PITR verification | §5 still has no schedule. **Policy decided 2026-11-29:** 30 daily + 12 monthly to an external `age`-encrypted bucket, RTO target 1 h, RPO up to 24 h, no PITR; the automation starts at the first real contract in production | [sign-off #3](owner-signoffs.md) |
+| Rotation intervals and provider plan (support tiers) | **ratified 2026-11-29:** §7 intervals and order approved; nothing has been rotated yet | [sign-off #8, decided](owner-signoffs.md) |
+| Release smoke test | **implemented and exercised (slice B):** [smoke-test.md](smoke-test.md); dispatched green repeatedly, last on 2026-11-29 | — |
 
 ## 10. Identity provider settings for self-service on-boarding (ADR-030)
 
@@ -352,3 +352,37 @@ mistake.
 
 **Known limit.** The built-in Supabase SMTP sends only a few messages per hour. That is fine for onboarding
 one or two people and is not suitable for a bulk import; a bulk path needs a provider decision first.
+
+## 11. Host trust boundary, and the risk accepted on it
+
+The droplet runs with **one interactive operator**: `deploy`, the same account the deploy workflow uses over
+SSH. Verified on 2026-11-29:
+
+| Path | Owner and mode | What the `deploy` user can do |
+|---|---|---|
+| `/opt/convenciones` | `deploy:deploy` | **write** — create, replace and delete whatever runs |
+| `/opt/convenciones/.env` | `deploy:deploy`, `600` | **write** — the database password and the service keys |
+| `/opt/convenciones/docker-compose.yml` | `deploy:deploy` | **write** |
+| `/opt/convenciones/secrets` | `deploy:deploy`, `700` | write |
+| `/home/deploy/.ssh/authorized_keys` | `deploy:deploy` | **write** — its own future access |
+
+So the account that deploys owns what it deploys and the key that lets it in. A root-owned trust chain —
+`authorized_keys` outside the deploy home, `/opt/convenciones` and `.env` unwritable by `deploy` — needs a
+second privileged account and a different deploy path.
+
+**Accepted risk (decided 2026-11-29, closing #89).** The current boundary is accepted deliberately, on
+these grounds:
+
+- there is **one** operator and no other interactive user on the host — the assumption is stated, not implied;
+- the deploy key is a GitHub Environment secret, rotated every 90 days or on any personnel change ([§7](#7-credential-rotation-schedule));
+- the host holds no client data (synthetic tenants and two public gazettes, per the [triage page](staging-document-triage.md)), so today the blast radius is the environment itself;
+- the account cannot reach production, because there is no production.
+
+**Revisit it before the first real contract lands in production.** That is a precondition, not a warning: on
+that day the blast radius stops being an empty staging environment, and the boundary has to become root-owned
+or the deploy path has to move to a non-interactive mechanism.
+
+**What monitoring does and does not cover.** The [scheduled ops probe](monitoring.md) proves readiness,
+liveness and that `/health/ops` is unreachable from the edge; the [release smoke gate](smoke-test.md) proves
+the flows and that the worker stays disabled. **Neither attests the host's ownership model** — this section is
+that attestation, and it says the model is the one above.
