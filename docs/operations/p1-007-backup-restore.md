@@ -175,7 +175,8 @@ synthetic dataset, and the production-target measurement is still open (§10).
 Decided by the owner on 2026-11-29 ([owner sign-offs §3](owner-signoffs.md#3-already-decided-for-context)):
 backup **daily**, retention **30 daily + 12 monthly**, RTO target to rehearse **1 hour**, managed PITR **not
 adopted now**. That decision schedules the policy; it does not create a scheduler — no automatic copy runs
-today.
+today. Phase 1 of the implementation, with the five decisions that must be taken before the schedule is
+switched on, is proposed in [daily-backup-job.md](../proposals/daily-backup-job.md).
 
 Still open:
 

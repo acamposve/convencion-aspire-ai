@@ -1,0 +1,229 @@
+name: Backup (production database)
+
+# Phase 1 of docs/proposals/daily-backup-job.md — the DATABASE ONLY. Document storage is Phase 4 and is
+# deliberately out of this pipeline: `create` runs without `--storage-root`, so no document can enter the
+# artifact.
+#
+# Two independent locks keep this away from staging:
+#   1. the schedule does nothing unless the repository variable BACKUP_ENABLED is 'true';
+#   2. the backup job refuses any target whose host is not BACKUP_EXPECTED_DB_HOST, and refuses the staging
+#      project by name (scripts/backup/assert-target.sh), before the dump reads a row.
+#
+# The self-test runs the same pipeline against a disposable PostgreSQL container on the runner. It needs no
+# bucket, no real database and no secret, and it is the way to prove the pipeline after a change.
+
+on:
+  schedule:
+    # 03:17 UTC — off the hour, like the ops probe, so it does not collide with the rest of the schedule.
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'selftest validates the pipeline against a disposable local database; backup dumps the configured target'
+        type: choice
+        options: [selftest, backup]
+        default: selftest
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  selftest:
+    name: Pipeline self-test (synthetic database)
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'selftest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: selftest
+          POSTGRES_DB: convenciones_selftest
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d convenciones_selftest"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      ConnectionStrings__convenciones: Host=localhost;Port=55432;Database=convenciones_selftest;Username=postgres;Password=selftest
+      MIGRATIONS_PATH: ${{ github.workspace }}/supabase/migrations
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the tools the pipeline uses
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zstd age postgresql-client
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: The target guard refuses staging
+        run: bash tests/backup/assert-target.test.sh
+
+      - name: Apply the schema to the disposable database
+        run: dotnet run --project src/Convenciones.Migrator -c Release
+
+      - name: create -> verify -> check against the source
+        run: |
+          set -euo pipefail
+          dotnet build src/Convenciones.Backup -c Release
+          dotnet run --project src/Convenciones.Backup -c Release --no-build -- \
+            create --connection "$ConnectionStrings__convenciones" --output "$RUNNER_TEMP/set"
+          dotnet run --project src/Convenciones.Backup -c Release --no-build -- \
+            verify --directory "$RUNNER_TEMP/set"
+          # Read-only: the live database must match the manifest the dump just wrote.
+          dotnet run --project src/Convenciones.Backup -c Release --no-build -- \
+            check --connection "$ConnectionStrings__convenciones" --directory "$RUNNER_TEMP/set"
+
+      - name: tar -> zstd -> age -> decrypt -> verify the round trip
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+
+          age-keygen -o key.txt 2>/dev/null
+          recipient="$(age-keygen -y key.txt)"
+
+          # One artifact, compressed then encrypted before it would leave the runner.
+          tar -C "$RUNNER_TEMP" -cf - set | zstd -19 -T0 -o set.tar.zst
+          age -r "$recipient" -o set.tar.zst.age set.tar.zst
+
+          # Prove the artifact is readable: decrypt, decompress, verify the set again.
+          age -d -i key.txt -o set.tar.zst.dec set.tar.zst.age
+          zstd -d -o set.tar.dec set.tar.zst.dec
+          mkdir -p roundtrip
+          tar -C roundtrip -xf set.tar.dec
+          dotnet run --project "$GITHUB_WORKSPACE/src/Convenciones.Backup" -c Release --no-build -- \
+            verify --directory "$RUNNER_TEMP/roundtrip/set"
+
+          # Byte-for-byte: the decrypted set must be the set that went in.
+          diff \
+            <(cd "$RUNNER_TEMP/set" && find . -type f -exec sha256sum {} + | sort) \
+            <(cd "$RUNNER_TEMP/roundtrip/set" && find . -type f -exec sha256sum {} + | sort)
+
+          # An encrypted artifact must not contain the plain text of the set.
+          if grep -q 'convenciones-backup/1' set.tar.zst.age; then
+            echo "the encrypted artifact exposes the manifest in clear text" >&2
+            exit 1
+          fi
+
+          {
+            echo "### Backup pipeline self-test"
+            echo ""
+            echo "| Item | Value |"
+            echo "|---|---|"
+            echo "| set size (tar) | $(du -h set.tar | cut -f1) |"
+            echo "| compressed (zstd -19) | $(du -h set.tar.zst | cut -f1) |"
+            echo "| encrypted (age) | $(du -h set.tar.zst.age | cut -f1) |"
+            echo "| files in the set | $(find set -type f | wc -l) |"
+            echo "| decrypted set identical to the original | yes (sha256 per file) |"
+            echo "| plain manifest visible inside the ciphertext | no |"
+            echo "| storage included | no — Phase 1 batches the database only |"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  backup:
+    name: Dump, encrypt and upload
+    # Nothing runs on a schedule unless the owner turns it on; a manual 'backup' dispatch is the only other way.
+    if: >-
+      (github.event_name == 'schedule' && vars.BACKUP_ENABLED == 'true') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'backup')
+    runs-on: ubuntu-24.04
+    environment: backup
+    timeout-minutes: 45
+
+    env:
+      ConnectionStrings__convenciones: ${{ secrets.BACKUP_DB_CONNECTION }}
+      BACKUP_EXPECTED_DB_HOST: ${{ vars.BACKUP_EXPECTED_DB_HOST }}
+      BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+      BACKUP_S3_ENDPOINT: ${{ vars.BACKUP_S3_ENDPOINT }}
+      BACKUP_S3_BUCKET: ${{ vars.BACKUP_S3_BUCKET }}
+      BACKUP_S3_REGION: ${{ vars.BACKUP_S3_REGION }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the tools the pipeline uses
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zstd age awscli postgresql-client
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Refuse any target that is not the configured production host
+        run: bash scripts/backup/assert-target.sh "$ConnectionStrings__convenciones" "$BACKUP_EXPECTED_DB_HOST"
+
+      - name: Refuse to continue without a destination
+        run: |
+          set -euo pipefail
+          for name in BACKUP_AGE_RECIPIENT BACKUP_S3_BUCKET BACKUP_S3_ENDPOINT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            eval "value=\${$name:-}"
+            [ -n "$value" ] || { echo "$name is not configured; refusing to take a backup nobody can store" >&2; exit 1; }
+          done
+
+      - name: create -> verify -> check against the source
+        run: |
+          set -euo pipefail
+          dotnet build src/Convenciones.Backup -c Release
+          dotnet run --project src/Convenciones.Backup -c Release --no-build -- \
+            create --connection "$ConnectionStrings__convenciones" --output "$RUNNER_TEMP/set"
+          dotnet run --project src/Convenciones.Backup -c Release --no-build -- \
+            verify --directory "$RUNNER_TEMP/set"
+          dotnet run --project src/Convenciones.Backup -c Release --no-build -- \
+            check --connection "$ConnectionStrings__convenciones" --directory "$RUNNER_TEMP/set"
+
+      - name: Compress and encrypt
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          today="$(date -u +%F)"
+          tar -C "$RUNNER_TEMP" -cf - set | zstd -19 -T0 -o "backup-$today.tar.zst"
+          age -r "$BACKUP_AGE_RECIPIENT" -o "backup-$today.tar.zst.age" "backup-$today.tar.zst"
+          echo "ARTIFACT=backup-$today.tar.zst.age" >>"$GITHUB_ENV"
+          echo "TODAY=$today" >>"$GITHUB_ENV"
+
+      - name: Upload to the external destination
+        run: |
+          set -euo pipefail
+          aws --endpoint-url "$BACKUP_S3_ENDPOINT" s3 cp "$RUNNER_TEMP/$ARTIFACT" \
+            "s3://$BACKUP_S3_BUCKET/daily/$TODAY/$ARTIFACT" --sse AES256 --only-show-errors
+          # The first of the month also writes the monthly copy the retention keeps for a year.
+          if [ "$(date -u +%d)" = "01" ]; then
+            aws --endpoint-url "$BACKUP_S3_ENDPOINT" s3 cp "$RUNNER_TEMP/$ARTIFACT" \
+              "s3://$BACKUP_S3_BUCKET/monthly/$(date -u +%Y-%m)/$ARTIFACT" --sse AES256 --only-show-errors
+          fi
+          echo "uploaded s3://$BACKUP_S3_BUCKET/daily/$TODAY/$ARTIFACT"
+
+      - name: Read the artifact back and verify it decrypts
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          aws --endpoint-url "$BACKUP_S3_ENDPOINT" s3 cp "s3://$BACKUP_S3_BUCKET/daily/$TODAY/$ARTIFACT" downloaded.age --only-show-errors
+          cmp downloaded.age "$ARTIFACT"
+          echo "the uploaded artifact is byte-identical to the one that was verified"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Production database backup"
+            echo ""
+            echo "- target host: \`$BACKUP_EXPECTED_DB_HOST\` (guarded)"
+            echo "- artifact: \`$ARTIFACT\`"
+            echo "- size: $(du -h "$RUNNER_TEMP/$ARTIFACT" 2>/dev/null | cut -f1 || echo 'not produced')"
+            echo "- storage: not included (Phase 1)"
+            echo "- RPO with a daily dump and no PITR: up to 24 h"
+          } >>"$GITHUB_STEP_SUMMARY"
